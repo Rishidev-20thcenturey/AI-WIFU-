@@ -115,7 +115,10 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     private var hasRoamTarget = false
     private var roamPauseTicks = 0
     private var lastWalkDirSent = 0
-    private val randomIdleActions = listOf("wave", "shy", "look", "wink", "pout", "happy", "love", "peek")
+    private val randomIdleActions = listOf(
+        "sit", "sit", "stretch", "bounce", "sleepy", "twirl",
+        "wave", "shy", "look", "wink", "pout", "happy", "love", "peek"
+    )
 
     private val roamRunnable = object : Runnable {
         override fun run() {
@@ -479,14 +482,17 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             lastWalkDirSent = 0
             sendJsCommand("setWalkDir", "0")
             hasRoamTarget = false
-            roamPauseTicks = Random.nextInt(105, 220) // ~2.5s - 5.2s cute pause
-
             val (screenW, _) = getScreenBounds()
             val nearEdge = anchorX <= dp(24) || anchorX >= screenW - dp(overlayDimensionsDp(activeSize).first + 32)
-            val action = if (nearEdge && Random.nextFloat() < 0.45f) {
+            val action = if (nearEdge && Random.nextFloat() < 0.42f) {
                 "peek"
             } else {
                 randomIdleActions[Random.nextInt(randomIdleActions.size)]
+            }
+            roamPauseTicks = if (action == "sit" || action == "sleepy") {
+                Random.nextInt(170, 300) // ~4s - 7.2s relaxing sit/nap on top of icons
+            } else {
+                Random.nextInt(105, 220) // ~2.5s - 5.2s cute pause
             }
             sendJsCommand("randomAction", action)
             return
@@ -568,15 +574,18 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             gravity = Gravity.TOP or Gravity.START
             x = anchorX.toInt()
             y = anchorY.toInt() + dp(38)
+            alpha = 1.0f
         }
         avatarParams = aParams
 
         val aContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
+            alpha = 1.0f
         }
 
         val wv = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
+            alpha = 1.0f
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
@@ -821,7 +830,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             if (isAvatarTouchable) {
                 tapModeTabBtn?.text = "Pat"
                 styleTabButton(tapModeTabBtn, true, "#0284C7", "#FFFFFF")
-                Toast.makeText(this, "Tap mode: Pat/rotate Kira", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Solid Pat mode: tap/rotate Kira", Toast.LENGTH_SHORT).show()
             } else {
                 tapModeTabBtn?.text = "Pass"
                 tapModeTabBtn?.background = pillBackground("#DCFCE7", 12, "#86EFAC")
@@ -932,8 +941,10 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         mainHandler.postDelayed({
             try {
                 val metrics = resources.displayMetrics
-                val capW = (metrics.widthPixels / 2).coerceAtLeast(360)
-                val capH = (metrics.heightPixels / 2).coerceAtLeast(640)
+                val maxCapW = 384
+                val scaleRatio = (maxCapW.toFloat() / metrics.widthPixels.toFloat()).coerceAtMost(0.5f)
+                val capW = (metrics.widthPixels * scaleRatio).toInt().coerceAtLeast(240)
+                val capH = (metrics.heightPixels * scaleRatio).toInt().coerceAtLeast(420)
                 val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
                 imageReader = reader
                 virtualDisplay = projection.createVirtualDisplay(
@@ -965,7 +976,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                             bitmap.copyPixelsFromBuffer(buffer)
                             val cropped = Bitmap.createBitmap(bitmap, 0, 0, capW, capH)
                             val out = ByteArrayOutputStream()
-                            cropped.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                            cropped.compress(Bitmap.CompressFormat.JPEG, 52, out)
                             base64Jpeg = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                             cropped.recycle()
                             bitmap.recycle()
@@ -989,14 +1000,14 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                     } else {
                         Toast.makeText(this, "Could not capture screen. Try again.", Toast.LENGTH_SHORT).show()
                     }
-                }, 140)
+                }, 85)
             } catch (_: Exception) {
                 if (isAvatarVisible) avatarView?.visibility = View.VISIBLE
                 controlsView?.visibility = View.VISIBLE
                 isCaptureInFlight = false
                 Toast.makeText(this, "Screen capture unavailable right now.", Toast.LENGTH_SHORT).show()
             }
-        }, 110)
+        }, 55)
     }
 
     private fun releaseProjection() {

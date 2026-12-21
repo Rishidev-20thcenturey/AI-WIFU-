@@ -823,7 +823,7 @@ app.post('/api/tts', async (req, res) => {
 
 // 6. Vision & Screen Analysis Endpoint
 app.post('/api/vision', async (req, res) => {
-  const { image, systemPrompt, source, userPrompt } = req.body;
+  const { image, systemPrompt, source, userPrompt, fastMode, skipTts } = req.body;
 
   try {
     const ai = getGenAI();
@@ -844,7 +844,10 @@ app.post('/api/vision', async (req, res) => {
     const base64Data = match ? match[2] : image.replace(/^data:image\/\w+;base64,/, '');
 
     const isScreenShare = source === 'screen';
-    const visionSystemPrompt = isScreenShare
+    const isFast = Boolean(fastMode);
+    const visionSystemPrompt = isFast
+      ? `You are Kira, a cheeky, observant anime companion floating over the user's Android screen. Look at this phone screenshot and react in ONE short, natural spoken sentence (max 14 words) mentioning something specific you actually see. ${userPrompt ? `User note: "${userPrompt}".` : ''} Return JSON matching the schema.`
+      : isScreenShare
       ? `
 You are an ultra-smart, observant anime waifu companion looking at the user's shared live screen / monitor.
 ${systemPrompt || 'You are an observant, cute and brilliant anime companion.'}
@@ -874,8 +877,8 @@ Respond in JSON matching the schema.
 `;
 
     const response = await generateContentWithFallback(ai, {
-      primaryModel: 'gemini-4-hydrogen',
-      fallbackModel: 'gemini-3.1-flash-lite',
+      primaryModel: isFast ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen',
+      fallbackModel: isFast ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite',
       contents: {
         parts: [
           {
@@ -890,7 +893,7 @@ Respond in JSON matching the schema.
         ],
       },
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        ...(isFast ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -910,13 +913,15 @@ Respond in JSON matching the schema.
     const replyText = parsed.reply || (isScreenShare ? "Ooh, I see your screen clearly, Senpai! You're working so hard!" : "Kyaa~ I can see you, Senpai! You look so handsome today!");
     const replyEmotion = parsed.emotion || 'love';
 
-    // Synthesize voice audio in parallel for immediate verbal reaction
+    // Synthesize voice audio unless skipped (e.g., native Android TTS speaks immediately)
     let ttsResult: CachedTtsAudio | null = null;
-    try {
-      const voiceName = (req.body.voiceName as string) || 'Kore';
-      ttsResult = await synthesizeStudioVoice(ai, replyText, voiceName, replyEmotion);
-    } catch {
-      // ignore
+    if (!skipTts) {
+      try {
+        const voiceName = (req.body.voiceName as string) || 'Kore';
+        ttsResult = await synthesizeStudioVoice(ai, replyText, voiceName, replyEmotion);
+      } catch {
+        // ignore
+      }
     }
 
     res.json({

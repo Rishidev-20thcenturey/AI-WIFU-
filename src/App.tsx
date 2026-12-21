@@ -262,6 +262,7 @@ export default function App() {
     }
   });
   const [overlayWalkDir, setOverlayWalkDir] = useState<-1 | 0 | 1>(0);
+  const [overlayPose, setOverlayPose] = useState<'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'twirl'>('none');
   const [isOverlayChatOpen, setIsOverlayChatOpen] = useState<boolean>(false);
   const [overlayChatText, setOverlayChatText] = useState<string>('');
   const [overlaySubtitle, setOverlaySubtitle] = useState<string | null>(null);
@@ -1458,7 +1459,8 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
     async (
       base64Image: string,
       source: 'screen' | 'camera' = 'camera',
-      userPrompt?: string
+      userPrompt?: string,
+      options?: { fastMode?: boolean; skipTts?: boolean }
     ) => {
       setIsThinking(true);
       try {
@@ -1469,7 +1471,8 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           activeChar,
           activeVoice.geminiVoice,
           source,
-          userPrompt
+          userPrompt,
+          options
         );
         const waifuMsg: ChatMessage = {
           id: `vision-${Date.now()}`,
@@ -1595,11 +1598,13 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
 
     window.onAndroidScreenCapture = (base64Jpeg: string) => {
       if (!base64Jpeg) return;
-      showOsCaption('What is this?!', 'alert', 0.5, 0.72, 2400);
+      setCurrentEmotion('thinking');
+      showOsCaption('Looking...', 'curious', 0.5, 0.72, 1600);
       handleAnalyzeVisionFrame(
         base64Jpeg,
         'screen',
-        'Look at my real Android phone screen behind you! React playfully in 1 short sentence like a cheeky living companion.'
+        'React playfully in 1 short sentence to what is on my phone screen right now.',
+        { fastMode: true, skipTts: !!window.KiraAndroid?.speakText }
       );
     };
 
@@ -1636,39 +1641,68 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         }
         case 'setWalkDir': {
           const parsed = Number(value);
-          if (parsed > 0) setOverlayWalkDir(1);
-          else if (parsed < 0) setOverlayWalkDir(-1);
-          else setOverlayWalkDir(0);
+          if (parsed > 0) {
+            setOverlayPose('none');
+            setOverlayWalkDir(1);
+          } else if (parsed < 0) {
+            setOverlayPose('none');
+            setOverlayWalkDir(-1);
+          } else {
+            setOverlayWalkDir(0);
+          }
           break;
         }
         case 'randomAction': {
           const act = value || 'happy';
-          if (act === 'wave') {
+          if (act === 'sit') {
+            setOverlayPose('sit');
             setCurrentEmotion('happy');
-            setExternalVrmAction({ type: 'wave', id: Date.now(), silent: true });
-            showOsCaption('Hey~!', 'happy', 0.5, 0.72, 1800);
-          } else if (act === 'shy') {
+            showOsCaption('Comfy~', 'happy', 0.5, 0.72, 1900);
+          } else if (act === 'stretch') {
+            setOverlayPose('stretch');
+            setCurrentEmotion('happy');
+            showOsCaption('Mmh~!', 'happy', 0.5, 0.72, 1800);
+          } else if (act === 'bounce') {
+            setOverlayPose('bounce');
+            setCurrentEmotion('excited');
+            showOsCaption('Yay~!', 'happy', 0.5, 0.72, 1800);
+          } else if (act === 'sleepy') {
+            setOverlayPose('sleepy');
             setCurrentEmotion('shy');
-            setExternalVrmAction({ type: 'shy', id: Date.now(), silent: true });
-          } else if (act === 'wink') {
+            showOsCaption('Zzz...', 'curious', 0.5, 0.72, 2100);
+          } else if (act === 'twirl') {
+            setOverlayPose('twirl');
             setCurrentEmotion('wink');
-            setExternalVrmAction({ type: 'wink', id: Date.now(), silent: true });
-          } else if (act === 'pout') {
-            setCurrentEmotion('pout');
-            setExternalVrmAction({ type: 'angry', id: Date.now(), silent: true });
-            showOsCaption('Hmmph!', 'tease', 0.5, 0.72, 1800);
-          } else if (act === 'look') {
-            setCurrentEmotion('thinking');
-            showOsCaption('Ooh?', 'curious', 0.5, 0.72, 1600);
-          } else if (act === 'peek') {
-            setCurrentEmotion('surprised');
-            setExternalVrmAction({ type: 'wave', id: Date.now(), silent: true });
-            showOsCaption('Boo!', 'alert', 0.5, 0.72, 1700);
-          } else if (act === 'love') {
-            setCurrentEmotion('love');
-            setExternalVrmAction({ type: 'love', id: Date.now(), silent: true });
+            showOsCaption('Ta-da~!', 'happy', 0.5, 0.72, 1800);
           } else {
-            setCurrentEmotion('happy');
+            setOverlayPose('none');
+            if (act === 'wave') {
+              setCurrentEmotion('happy');
+              setExternalVrmAction({ type: 'wave', id: Date.now(), silent: true });
+              showOsCaption('Hey~!', 'happy', 0.5, 0.72, 1800);
+            } else if (act === 'shy') {
+              setCurrentEmotion('shy');
+              setExternalVrmAction({ type: 'shy', id: Date.now(), silent: true });
+            } else if (act === 'wink') {
+              setCurrentEmotion('wink');
+              setExternalVrmAction({ type: 'wink', id: Date.now(), silent: true });
+            } else if (act === 'pout') {
+              setCurrentEmotion('pout');
+              setExternalVrmAction({ type: 'angry', id: Date.now(), silent: true });
+              showOsCaption('Hmmph!', 'tease', 0.5, 0.72, 1800);
+            } else if (act === 'look') {
+              setCurrentEmotion('thinking');
+              showOsCaption('Ooh?', 'curious', 0.5, 0.72, 1600);
+            } else if (act === 'peek') {
+              setCurrentEmotion('surprised');
+              setExternalVrmAction({ type: 'wave', id: Date.now(), silent: true });
+              showOsCaption('Boo!', 'alert', 0.5, 0.72, 1700);
+            } else if (act === 'love') {
+              setCurrentEmotion('love');
+              setExternalVrmAction({ type: 'love', id: Date.now(), silent: true });
+            } else {
+              setCurrentEmotion('happy');
+            }
           }
           break;
         }
@@ -1893,6 +1927,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               osStageMode={isOsMode}
               osStagePose={isOsMode ? osStagePose : null}
               overlayWalkDir={isNativeOverlay ? overlayWalkDir : 0}
+              overlayPose={isNativeOverlay ? overlayPose : 'none'}
               externalAction={externalVrmAction}
               externalCameraResetId={externalCameraResetId}
               externalCameraFraming={cameraFraming}

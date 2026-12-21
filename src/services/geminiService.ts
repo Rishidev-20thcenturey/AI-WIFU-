@@ -138,7 +138,8 @@ export async function analyzeCameraSnapshot(
   character: CharacterPreset,
   voiceName?: string,
   source: 'screen' | 'camera' = 'camera',
-  userPrompt?: string
+  userPrompt?: string,
+  options?: { fastMode?: boolean; skipTts?: boolean }
 ): Promise<ChatResponsePayload> {
   try {
     const res = await fetch('/api/vision', {
@@ -151,6 +152,8 @@ export async function analyzeCameraSnapshot(
         voiceName: voiceName || character.voice.geminiVoice || 'Kore',
         source,
         userPrompt,
+        fastMode: options?.fastMode,
+        skipTts: options?.skipTts,
       }),
     });
 
