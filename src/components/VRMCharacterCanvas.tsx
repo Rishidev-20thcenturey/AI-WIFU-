@@ -41,6 +41,7 @@ interface VRMCharacterCanvasProps {
   onUploadVrmFile?: (file: File) => void;
   osStageMode?: boolean;
   osStagePose?: OSStagePose | null;
+  overlayWalkDir?: -1 | 0 | 1;
 }
 
 type StanceMode = 'idol' | 'shy' | 'playful' | 'curious';
@@ -658,6 +659,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
   onUploadVrmFile,
   osStageMode = false,
   osStagePose = null,
+  overlayWalkDir = 0,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -775,6 +777,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     activeStance,
     osStageMode,
     osStagePose,
+    overlayWalkDir,
   });
 
   useEffect(() => {
@@ -790,6 +793,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       activeStance,
       osStageMode,
       osStagePose,
+      overlayWalkDir,
     };
   }, [
     emotion,
@@ -803,6 +807,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     activeStance,
     osStageMode,
     osStagePose,
+    overlayWalkDir,
   ]);
 
   // Three.js References
@@ -3252,6 +3257,54 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           }
           boneSpeed = 6.8;
         }
+      } else if (animStateRef.current.overlayWalkDir && animStateRef.current.overlayWalkDir !== 0) {
+        // Centered walking stride when gliding across the real Android home screen
+        const walkDir = animStateRef.current.overlayWalkDir;
+        const stepPhase = time * 6.4;
+        const stride = Math.sin(stepPhase);
+        const bounce = Math.abs(Math.sin(stepPhase)) * 0.028;
+
+        body.worldPosY = basePosYRef.current + bounce;
+        osFacingYawOverride = defaultRotationYRef.current + (walkDir > 0 ? 0.52 : -0.52);
+        body.hips.roll = Math.sin(stepPhase) * 0.04;
+        body.hips.yaw = Math.cos(stepPhase) * 0.055;
+        body.spine.roll = -Math.sin(stepPhase) * 0.03;
+
+        body.leftLeg = {
+          thighPitch: stride * 0.34,
+          thighYaw: 0.03,
+          thighRoll: 0.02,
+          kneeBend: Math.max(0.06, -stride * 0.44 + 0.14),
+          footPitch: stride * 0.08,
+        };
+        body.rightLeg = {
+          thighPitch: -stride * 0.34,
+          thighYaw: -0.03,
+          thighRoll: -0.02,
+          kneeBend: Math.max(0.06, stride * 0.44 + 0.14),
+          footPitch: -stride * 0.08,
+        };
+        if (!isReacting) {
+          leftArm = {
+            upperDir: [0.24, -0.92, -stride * 0.32],
+            bendDir: [-0.18, 0.08, 0.96],
+            elbowBend: 0.44 + Math.max(0, stride) * 0.2,
+            palmForwardTwist: 0.05,
+            wristCurl: 0.16,
+            wristSweep: 0.02,
+            fingers: 'relaxed',
+          };
+          rightArm = {
+            upperDir: [-0.24, -0.92, stride * 0.32],
+            bendDir: [0.18, 0.08, 0.96],
+            elbowBend: 0.44 + Math.max(0, -stride) * 0.2,
+            palmForwardTwist: 0.05,
+            wristCurl: 0.16,
+            wristSweep: 0.02,
+            fingers: 'relaxed',
+          };
+        }
+        boneSpeed = 7.4;
       }
 
       // =========================================================

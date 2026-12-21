@@ -75,9 +75,14 @@ declare global {
     SpeechRecognition?: new () => SpeechRecognitionInstance;
     webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
     onAndroidScreenCapture?: (base64Jpeg: string) => void;
+    onAndroidTtsDone?: () => void;
+    kiraOverlayCommand?: (action: string, value?: string) => void;
     KiraAndroid?: {
       requestSeeScreen?: () => void;
       hideOverlay?: () => void;
+      speakText?: (text: string) => void;
+      stopSpeaking?: () => void;
+      setFocusEnabled?: (enabled: boolean) => void;
     };
   }
 }
@@ -256,6 +261,13 @@ export default function App() {
       return false;
     }
   });
+  const [overlayWalkDir, setOverlayWalkDir] = useState<-1 | 0 | 1>(0);
+  const [isOverlayChatOpen, setIsOverlayChatOpen] = useState<boolean>(false);
+  const [overlayChatText, setOverlayChatText] = useState<string>('');
+  const [overlaySubtitle, setOverlaySubtitle] = useState<string | null>(null);
+  const overlaySubtitleTimerRef = useRef<number | null>(null);
+  const androidTtsVisemeTimerRef = useRef<number | null>(null);
+  const androidTtsDoneCallbackRef = useRef<(() => void) | null>(null);
   const [stageMode, setStageMode] = useState<OSStageMode>(() => {
     try {
       const saved = localStorage.getItem('KIRA_STAGE_MODE');
@@ -423,6 +435,13 @@ export default function App() {
       }
 
       audioEngine.stopPlayback();
+      if (window.KiraAndroid?.stopSpeaking) {
+        window.KiraAndroid.stopSpeaking();
+      }
+      if (androidTtsVisemeTimerRef.current !== null) {
+        clearInterval(androidTtsVisemeTimerRef.current);
+        androidTtsVisemeTimerRef.current = null;
+      }
 
       if (isMuted) {
         isCompanionSpeakingRef.current = false;
@@ -432,6 +451,10 @@ export default function App() {
         return;
       }
       setIsTalking(true);
+      if (isNativeOverlay && text.trim()) {
+        setOverlaySubtitle(text.trim());
+        if (overlaySubtitleTimerRef.current) clearTimeout(overlaySubtitleTimerRef.current);
+      }
 
       let isDone = false;
       let watchdogTimer: number | null = null;
@@ -443,12 +466,22 @@ export default function App() {
           watchdogTimer = null;
         }
         if (playbackIdRef.current === currentPlaybackId) {
+          if (androidTtsVisemeTimerRef.current !== null) {
+            clearInterval(androidTtsVisemeTimerRef.current);
+            androidTtsVisemeTimerRef.current = null;
+          }
           setIsTalking(false);
           setViseme('rest');
           setVisemeOpenness(0);
           isCompanionSpeakingRef.current = false;
           isProcessingMessageRef.current = false;
           lastCompanionSpeechEndTimeRef.current = Date.now();
+          if (isNativeOverlay) {
+            if (overlaySubtitleTimerRef.current) clearTimeout(overlaySubtitleTimerRef.current);
+            overlaySubtitleTimerRef.current = window.setTimeout(() => {
+              setOverlaySubtitle(null);
+            }, 2600);
+          }
           restartListeningIfLive();
         }
       };
@@ -461,6 +494,21 @@ export default function App() {
           onPlaybackDone();
         }
       }, estimatedDurationMs);
+
+      // 0. If running inside the native Android overlay APK and WebView AudioContext is suspended,
+      // speak immediately through Android's native TextToSpeech engine so she is ALWAYS audible!
+      if (window.KiraAndroid?.speakText && !audioEngine.isContextRunning()) {
+        const visemes: VisemeType[] = ['aa', 'ih', 'oh', 'ee', 'ou'];
+        let vIdx = 0;
+        androidTtsDoneCallbackRef.current = onPlaybackDone;
+        androidTtsVisemeTimerRef.current = window.setInterval(() => {
+          setViseme(visemes[vIdx % visemes.length]);
+          setVisemeOpenness(0.35 + Math.random() * 0.55);
+          vIdx++;
+        }, 125);
+        window.KiraAndroid.speakText(text);
+        return;
+      }
 
       // 1. If preloaded audio was provided, decode & play directly
       if (preloadedAudioBase64) {
@@ -538,7 +586,21 @@ export default function App() {
         return;
       }
 
-      // 3. Fallback: High-quality Web Speech API synthesis with viseme driver
+      // 3. In native Android overlay APK, use native Android TextToSpeech (always audible, works without WebView gesture!)
+      if (window.KiraAndroid?.speakText) {
+        const visemes: VisemeType[] = ['aa', 'ih', 'oh', 'ee', 'ou'];
+        let vIdx = 0;
+        androidTtsDoneCallbackRef.current = onPlaybackDone;
+        androidTtsVisemeTimerRef.current = window.setInterval(() => {
+          setViseme(visemes[vIdx % visemes.length]);
+          setVisemeOpenness(0.35 + Math.random() * 0.55);
+          vIdx++;
+        }, 125);
+        window.KiraAndroid.speakText(text);
+        return;
+      }
+
+      // 4. Browser Fallback: Web Speech API synthesis with viseme driver
       audioEngine.speakWithWebSpeech(
         text,
         voiceSettings.pitch,
@@ -550,7 +612,7 @@ export default function App() {
         onPlaybackDone
       );
     },
-    [isMuted, isLiveVoiceCallActive, voiceSettings, restartListeningIfLive]
+    [isMuted, isLiveVoiceCallActive, isNativeOverlay, voiceSettings, restartListeningIfLive]
   );
 
   // Knock on Capsule Glass handler
@@ -1476,20 +1538,75 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
   useEffect(() => {
     if (!isNativeOverlay) return;
     document.documentElement.classList.add('android-overlay-transparent');
+
+    const unlockOnce = () => {
+      try {
+        audioEngine.setAcousticProfile(selectedCharacterRef.current.voice.acousticTone);
+      } catch {}
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+
     window.onAndroidScreenCapture = (base64Jpeg: string) => {
       if (!base64Jpeg) return;
-      showOsCaption('What is this?!', 'alert', 0.5, 0.72, 2600);
+      showOsCaption('What is this?!', 'alert', 0.5, 0.72, 2400);
       handleAnalyzeVisionFrame(
         base64Jpeg,
         'screen',
         'Look at my real Android phone screen behind you! React playfully in 1 short sentence like a cheeky living companion.'
       );
     };
+
+    window.onAndroidTtsDone = () => {
+      if (androidTtsDoneCallbackRef.current) {
+        const done = androidTtsDoneCallbackRef.current;
+        androidTtsDoneCallbackRef.current = null;
+        done();
+      }
+    };
+
+    window.kiraOverlayCommand = (action: string, value?: string) => {
+      unlockOnce();
+      switch (action) {
+        case 'testVoice': {
+          const line = `Hey! I'm right here on your screen. Tap See so I can look at what you're doing!`;
+          setCurrentEmotion('happy');
+          showOsCaption('I hear you!', 'happy', 0.5, 0.72, 2400);
+          speakWaifuReply(line, selectedCharacterRef.current, 'happy');
+          break;
+        }
+        case 'toggleListen':
+          toggleContinuousListen();
+          break;
+        case 'toggleChat':
+          setIsOverlayChatOpen(value ? value === '1' : (prev) => !prev);
+          break;
+        case 'setMuted': {
+          const muted = value === '1';
+          setIsMuted(muted);
+          audioEngine.setMuted(muted);
+          if (muted) window.KiraAndroid?.stopSpeaking?.();
+          break;
+        }
+        case 'setWalkDir': {
+          const parsed = Number(value);
+          if (parsed > 0) setOverlayWalkDir(1);
+          else if (parsed < 0) setOverlayWalkDir(-1);
+          else setOverlayWalkDir(0);
+          break;
+        }
+        default:
+          break;
+      }
+    };
+
     return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
       document.documentElement.classList.remove('android-overlay-transparent');
       delete window.onAndroidScreenCapture;
+      delete window.onAndroidTtsDone;
+      delete window.kiraOverlayCommand;
     };
-  }, [isNativeOverlay, handleAnalyzeVisionFrame, showOsCaption]);
+  }, [isNativeOverlay, handleAnalyzeVisionFrame, showOsCaption, speakWaifuReply, toggleContinuousListen]);
 
   const lastMessage = chatHistory[chatHistory.length - 1] || null;
   const isOsMode = !isNativeOverlay && stageMode === 'os';
@@ -1581,14 +1698,57 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
       )}
 
       {/* Floating comic caption in native Android overlay mode */}
-      {isNativeOverlay && osExternalCaption && (
+      {isNativeOverlay && osExternalCaption && !overlaySubtitle && (
         <div
           key={osExternalCaption.id}
-          className="fixed z-40 pointer-events-none animate-os-caption comic-reaction-text comic-reaction-alert text-[clamp(1.25rem,8vw,1.9rem)] leading-none text-center whitespace-nowrap"
-          style={{ left: '50%', top: '76%' }}
+          className="fixed z-40 pointer-events-none animate-os-caption comic-reaction-text comic-reaction-alert text-[clamp(1.15rem,7.5vw,1.65rem)] leading-none text-center whitespace-nowrap"
+          style={{ left: '50%', top: '72%' }}
         >
           {osExternalCaption.text}
         </div>
+      )}
+
+      {/* Compact translucent speech bubble when Kira speaks in native Android overlay */}
+      {isNativeOverlay && overlaySubtitle && (
+        <div
+          className="fixed z-40 inset-x-2 pointer-events-none rounded-2xl border border-slate-300/90 px-3 py-1.5 shadow-lg text-[11.5px] leading-snug font-semibold text-slate-900 text-center"
+          style={{
+            bottom: isOverlayChatOpen ? '52px' : '8px',
+            backgroundColor: 'rgba(255, 255, 255, 0.94)',
+          }}
+        >
+          {overlaySubtitle}
+        </div>
+      )}
+
+      {/* Mini Chat Input Bar in native Android overlay (opened via folding 'Chat' tab) */}
+      {isNativeOverlay && isOverlayChatOpen && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = overlayChatText.trim();
+            if (!trimmed || isThinking) return;
+            setOverlayChatText('');
+            handleSendMessage(trimmed);
+          }}
+          className="fixed z-50 bottom-1.5 inset-x-1.5 flex items-center gap-1 rounded-2xl border border-slate-300 px-1.5 py-1 shadow-xl"
+          style={{ backgroundColor: 'rgba(255, 255, 255, 0.97)' }}
+        >
+          <input
+            type="text"
+            value={overlayChatText}
+            onChange={(e) => setOverlayChatText(e.target.value)}
+            placeholder={`Talk to ${selectedCharacter.name}...`}
+            className="flex-1 min-w-0 h-8 px-2 text-[12px] text-slate-900 bg-transparent focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={isThinking || !overlayChatText.trim()}
+            className="h-8 px-2.5 rounded-xl bg-sky-600 text-white text-[11px] font-bold disabled:opacity-50 shrink-0"
+          >
+            Send
+          </button>
+        </form>
       )}
 
       {/* Header Bar (Studio mode only) */}
@@ -1654,6 +1814,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               isLightStudio={isLightStudio}
               osStageMode={isOsMode}
               osStagePose={isOsMode ? osStagePose : null}
+              overlayWalkDir={isNativeOverlay ? overlayWalkDir : 0}
               externalAction={externalVrmAction}
               externalCameraResetId={externalCameraResetId}
               externalCameraFraming={cameraFraming}

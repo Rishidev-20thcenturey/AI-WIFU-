@@ -153,6 +153,10 @@ class AudioEngine {
     }
   }
 
+  public isContextRunning(): boolean {
+    return !!this.audioCtx && this.audioCtx.state === 'running';
+  }
+
   public addSpectrumListener(cb: (freqData: Uint8Array, volume: number) => void) {
     this.spectrumListeners.add(cb);
     return () => {
