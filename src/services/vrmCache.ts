@@ -202,7 +202,10 @@ export function loadVrmBufferCached(
   onProgress?: (pct: number) => void
 ): VrmLoadHandle {
   const normalized = normalizeModelUrl(rawUrl);
-  const isEphemeral = normalized.startsWith('blob:') || normalized.startsWith('data:');
+  const isEphemeral =
+    normalized.startsWith('blob:') ||
+    normalized.startsWith('data:') ||
+    normalized.includes('/__kira_local__/');
 
   // 1. Synchronous in-memory cache hit
   const memHit = memoryCache.get(normalized);

@@ -19,6 +19,15 @@ import { musicEngine, PRESET_TRACKS, MusicTrack } from './services/musicEngine';
 import { memoryEngine } from './services/memoryEngine';
 import { liveReactionEngine, FacialActionType } from './services/liveReactionEngine';
 import {
+  DEFAULT_VRM_URL,
+  ANDROID_LOCAL_CUSTOM_VRM_PATH,
+  saveCustomVrmFile,
+  loadCustomVrmRecord,
+  clearCustomVrmFile,
+  saveVrmSelection,
+  loadVrmSelection,
+} from './services/customVrmStorage';
+import {
   sendChatWithVoice,
   requestGeminiTTS,
   analyzeCameraSnapshot,
@@ -126,7 +135,100 @@ export default function App() {
 
   // 3. 3D VRM & 2.5D Engine State
   const [renderEngine, setRenderEngine] = useState<'3d-vrm' | '2d-live2d'>('3d-vrm');
-  const [customVrmUrl, setCustomVrmUrl] = useState<string | null>('/avatar_c.vrm');
+  const [customVrmUrl, setCustomVrmUrl] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const vrmParam = params.get('vrm');
+      if (vrmParam === 'custom') {
+        const ver = params.get('v') || String(Date.now());
+        return `${ANDROID_LOCAL_CUSTOM_VRM_PATH}?v=${encodeURIComponent(ver)}`;
+      }
+      if (vrmParam === 'preset_b') return '/avatar_b.vrm';
+      if (vrmParam === 'preset_a') return '/avatar.vrm';
+      if (vrmParam === 'default') return DEFAULT_VRM_URL;
+      const saved = loadVrmSelection();
+      if (saved.selection && saved.selection !== 'custom') {
+        return saved.selection;
+      }
+    }
+    return DEFAULT_VRM_URL;
+  });
+  const [customVrmName, setCustomVrmName] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const saved = loadVrmSelection();
+    return saved.selection === 'custom' ? saved.customName : null;
+  });
+  const activeBlobVrmUrlRef = useRef<string | null>(null);
+  const isCustomVrmActive =
+    !!customVrmUrl &&
+    (customVrmUrl.startsWith('blob:') || customVrmUrl.startsWith(ANDROID_LOCAL_CUSTOM_VRM_PATH));
+
+  const applyBlobVrmUrl = useCallback((blobUrl: string, fileName: string | null) => {
+    if (activeBlobVrmUrlRef.current && activeBlobVrmUrlRef.current !== blobUrl) {
+      URL.revokeObjectURL(activeBlobVrmUrlRef.current);
+    }
+    activeBlobVrmUrlRef.current = blobUrl;
+    setCustomVrmName(fileName);
+    setCustomVrmUrl(blobUrl);
+  }, []);
+
+  const handleUploadCustomVrm = useCallback(
+    (file: File) => {
+      const blobUrl = URL.createObjectURL(file);
+      applyBlobVrmUrl(blobUrl, file.name || 'custom.vrm');
+      void saveCustomVrmFile(file);
+    },
+    [applyBlobVrmUrl]
+  );
+
+  const handleSelectVrmPreset = useCallback((url: string) => {
+    if (activeBlobVrmUrlRef.current) {
+      URL.revokeObjectURL(activeBlobVrmUrlRef.current);
+      activeBlobVrmUrlRef.current = null;
+    }
+    setCustomVrmName(null);
+    saveVrmSelection(url, null);
+    setCustomVrmUrl(url);
+  }, []);
+
+  const handleResetCustomVrm = useCallback(() => {
+    if (activeBlobVrmUrlRef.current) {
+      URL.revokeObjectURL(activeBlobVrmUrlRef.current);
+      activeBlobVrmUrlRef.current = null;
+    }
+    setCustomVrmName(null);
+    void clearCustomVrmFile();
+    setCustomVrmUrl(DEFAULT_VRM_URL);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('overlay') === 'true' && params.get('vrm')) {
+      return;
+    }
+    const saved = loadVrmSelection();
+    if (saved.selection !== 'custom') return;
+    let cancelled = false;
+    void loadCustomVrmRecord().then((rec) => {
+      if (cancelled || !rec) return;
+      const blob = new Blob([rec.buffer], { type: 'model/gltf-binary' });
+      const blobUrl = URL.createObjectURL(blob);
+      applyBlobVrmUrl(blobUrl, rec.name);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyBlobVrmUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (activeBlobVrmUrlRef.current) {
+        URL.revokeObjectURL(activeBlobVrmUrlRef.current);
+        activeBlobVrmUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // 4. Music Player & Rhythm State
   const [isPlayingMusic, setIsPlayingMusic] = useState<boolean>(false);
@@ -1602,6 +1704,18 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         case 'toggleChat':
           setIsOverlayChatOpen(value ? value === '1' : (prev) => !prev);
           break;
+        case 'setVrmUrl': {
+          const nextUrl = (value || '').trim();
+          if (nextUrl) {
+            if (activeBlobVrmUrlRef.current) {
+              URL.revokeObjectURL(activeBlobVrmUrlRef.current);
+              activeBlobVrmUrlRef.current = null;
+            }
+            setCustomVrmName(nextUrl.includes('custom.vrm') ? 'Custom .VRM' : null);
+            setCustomVrmUrl(nextUrl);
+          }
+          break;
+        }
         case 'setMuted': {
           const muted = value === '1';
           setIsMuted(muted);
@@ -1907,10 +2021,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               onSelectStance={setActiveStance}
               onHeadPat={handleHeadPat}
               onCheekPoke={handleCheekPoke}
-              onUploadVrmFile={(file) => {
-                const url = URL.createObjectURL(file);
-                setCustomVrmUrl(url);
-              }}
+              onUploadVrmFile={handleUploadCustomVrm}
             />
           ) : (
             <AnimeCharacterCanvas
@@ -2018,7 +2129,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
             }
             setExternalVrmAction({ type, id: Date.now() });
           }}
-          onSelectVrmPreset={(url) => setCustomVrmUrl(url)}
+          onSelectVrmPreset={handleSelectVrmPreset}
           onResetCamera={() => {
             setCameraFraming('full');
             setExternalCameraResetId((prev) => prev + 1);
@@ -2047,10 +2158,12 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         onToggleStageMode={handleToggleStageMode}
         activeStance={activeStance}
         onSelectStance={setActiveStance}
-        onCustomVRMUpload={(file) => {
-          const url = URL.createObjectURL(file);
-          setCustomVrmUrl(url);
-        }}
+        onCustomVRMUpload={handleUploadCustomVrm}
+        onResetCustomVRM={handleResetCustomVrm}
+        onSelectVrmPreset={handleSelectVrmPreset}
+        activeVrmUrl={customVrmUrl}
+        customVrmName={customVrmName}
+        isCustomVRM={isCustomVrmActive}
         onResetCamera={() => {
           setCameraFraming('full');
           setExternalCameraResetId((prev) => prev + 1);

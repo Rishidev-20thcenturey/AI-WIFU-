@@ -440,6 +440,22 @@ function attachCheekOverlaysToVRM(
     const linesTex = createBlushLinesTexture(maxAnisotropy);
     const bridgeTex = createNoseBridgeBlushTexture(maxAnisotropy);
 
+    const isOverlayEnv =
+      typeof window !== 'undefined' &&
+      (document.documentElement.classList.contains('android-overlay-transparent') ||
+        new URLSearchParams(window.location.search).get('overlay') === 'true');
+    const overlayBlendProps = isOverlayEnv
+      ? {
+          blending: THREE.CustomBlending,
+          blendEquation: THREE.AddEquation,
+          blendSrc: THREE.SrcAlphaFactor,
+          blendDst: THREE.OneMinusSrcAlphaFactor,
+          blendEquationAlpha: THREE.AddEquation,
+          blendSrcAlpha: THREE.OneFactor,
+          blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+        }
+      : {};
+
     const glowMat = new THREE.MeshBasicMaterial({
       map: glowTex,
       transparent: true,
@@ -450,6 +466,7 @@ function attachCheekOverlaysToVRM(
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
       side: THREE.FrontSide,
+      ...overlayBlendProps,
     });
     const linesMat = new THREE.MeshBasicMaterial({
       map: linesTex,
@@ -461,6 +478,7 @@ function attachCheekOverlaysToVRM(
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
       side: THREE.FrontSide,
+      ...overlayBlendProps,
     });
     const bridgeMat = new THREE.MeshBasicMaterial({
       map: bridgeTex,
@@ -472,6 +490,7 @@ function attachCheekOverlaysToVRM(
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
       side: THREE.FrontSide,
+      ...overlayBlendProps,
     });
 
     const createdGeometries: THREE.BufferGeometry[] = [];
@@ -1783,12 +1802,84 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
 
         // Setup shadows (disabled on software WebGL) and disable frustum culling
         const allowShadows = !isSoftwareGlRef.current;
+        const isOverlayActive =
+          typeof window !== 'undefined' &&
+          (document.documentElement.classList.contains('android-overlay-transparent') ||
+            new URLSearchParams(window.location.search).get('overlay') === 'true');
+        const softBlendNameRe =
+          /(eyelash|eyeline|brow|highlight|extra|glass|lens|blush|cheek|tear|sweat|shadow|effect|aura|halo|wing_trans|lace|ribbon_trans|cornea|eye_trans)/i;
+
         modelRoot.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             mesh.castShadow = allowShadows;
             mesh.receiveShadow = allowShadows;
             mesh.frustumCulled = false;
+
+            if (isOverlayActive && mesh.material) {
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              for (const rawMat of mats) {
+                if (!rawMat || rawMat.userData?.__kiraOverlayPatched) continue;
+                rawMat.userData = rawMat.userData || {};
+                rawMat.userData.__kiraOverlayPatched = true;
+                const matName = rawMat.name || '';
+                const isSoftOverlayMat = softBlendNameRe.test(matName);
+
+                if (rawMat.transparent) {
+                  // Porter-Duff Over on alpha prevents transparent layers (eyelashes, brows, blush, hair)
+                  // from punching translucent holes into opaque skin/clothes underneath.
+                  rawMat.blending = THREE.CustomBlending;
+                  rawMat.blendEquation = THREE.AddEquation;
+                  rawMat.blendSrc = THREE.SrcAlphaFactor;
+                  rawMat.blendDst = THREE.OneMinusSrcAlphaFactor;
+                  rawMat.blendEquationAlpha = THREE.AddEquation;
+                  rawMat.blendSrcAlpha = THREE.OneFactor;
+                  rawMat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+
+                  // Solidify main body/hair/cloth BLEND materials (e.g. VRoid HairBack) while keeping soft edge anti-aliasing.
+                  const shaderMat = rawMat as THREE.ShaderMaterial;
+                  if (
+                    !isSoftOverlayMat &&
+                    typeof rawMat.opacity === 'number' &&
+                    rawMat.opacity >= 0.85 &&
+                    typeof shaderMat.fragmentShader === 'string' &&
+                    shaderMat.fragmentShader.includes('gl_FragColor = vec4( col, diffuseColor.a );')
+                  ) {
+                    shaderMat.fragmentShader = shaderMat.fragmentShader.replace(
+                      'gl_FragColor = vec4( col, diffuseColor.a );',
+                      'gl_FragColor = vec4( col, smoothstep( 0.08, 0.35, diffuseColor.a ) );'
+                    );
+                  }
+                  rawMat.needsUpdate = true;
+                } else if (rawMat.alphaTest > 0) {
+                  // MASK cutout materials already ran `discard` for transparent pixels;
+                  // surviving pixels represent solid skin/clothes/hair and must output alpha = 1.0.
+                  const shaderMat = rawMat as THREE.ShaderMaterial;
+                  if (
+                    typeof shaderMat.fragmentShader === 'string' &&
+                    shaderMat.fragmentShader.includes('gl_FragColor = vec4( col, diffuseColor.a );')
+                  ) {
+                    shaderMat.fragmentShader = shaderMat.fragmentShader.replace(
+                      'gl_FragColor = vec4( col, diffuseColor.a );',
+                      'gl_FragColor = vec4( col, 1.0 );'
+                    );
+                    rawMat.needsUpdate = true;
+                  } else if (
+                    (rawMat as THREE.MeshStandardMaterial).isMeshStandardMaterial ||
+                    (rawMat as THREE.MeshBasicMaterial).isMeshBasicMaterial
+                  ) {
+                    rawMat.onBeforeCompile = (shader) => {
+                      shader.fragmentShader = shader.fragmentShader.replace(
+                        '#include <opaque_fragment>',
+                        'gl_FragColor = vec4( outgoingLight, 1.0 );'
+                      );
+                    };
+                    rawMat.customProgramCacheKey = () => 'kira-overlay-solid-mask-v1';
+                    rawMat.needsUpdate = true;
+                  }
+                }
+              }
+            }
           }
         });
 
@@ -1929,14 +2020,14 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     cameraDistanceRef.current = initialDistance;
     targetCameraPosYRef.current = 0.02;
 
-    // 3. Renderer (premultipliedAlpha: false prevents Android WebView alpha bleed-through on opaque body parts)
+    // 3. Renderer (premultipliedAlpha: true matches Android WebView compositor & prevents dimming/bleed-through)
     const isAndroidOverlayMode =
       typeof window !== 'undefined' &&
       (document.documentElement.classList.contains('android-overlay-transparent') ||
         new URLSearchParams(window.location.search).get('overlay') === 'true');
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       antialias: !isSoftwareGl && !isAndroidOverlayMode,
       powerPreference: isAndroidOverlayMode ? 'default' : 'high-performance',
     });

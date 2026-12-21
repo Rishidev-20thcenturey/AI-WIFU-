@@ -46,6 +46,10 @@ interface CompanionMenuDrawerProps {
   onTogglePlainMode?: () => void;
   onResetCamera?: () => void;
   onCustomVRMUpload?: (file: File) => void;
+  onResetCustomVRM?: () => void;
+  onSelectVrmPreset?: (url: string) => void;
+  activeVrmUrl?: string | null;
+  customVrmName?: string | null;
   isCustomVRM?: boolean;
   isLiveVoiceCallActive?: boolean;
   onToggleLiveVoiceCall?: () => void;
@@ -73,6 +77,10 @@ export const CompanionMenuDrawer: React.FC<CompanionMenuDrawerProps> = ({
   onTogglePlainMode,
   onResetCamera,
   onCustomVRMUpload,
+  onResetCustomVRM,
+  onSelectVrmPreset,
+  activeVrmUrl,
+  customVrmName = null,
   isCustomVRM = false,
   isLiveVoiceCallActive = false,
   onToggleLiveVoiceCall,
@@ -87,6 +95,7 @@ export const CompanionMenuDrawer: React.FC<CompanionMenuDrawerProps> = ({
     const file = e.target.files?.[0];
     if (file && onCustomVRMUpload) {
       onCustomVRMUpload(file);
+      e.target.value = '';
       onClose();
     }
   };
@@ -294,26 +303,65 @@ export const CompanionMenuDrawer: React.FC<CompanionMenuDrawerProps> = ({
                 </div>
               )}
 
-              {/* Upload Custom VRM & Reset View */}
+              {/* Upload Custom VRM & Reset to Original */}
               {renderEngine === '3d-vrm' && (
-                <div className="flex items-center gap-2 mt-1">
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gradient-to-r from-purple-600/40 via-violet-600/40 to-indigo-600/40 hover:from-purple-600/60 hover:to-indigo-600/60 border border-purple-400/50 text-purple-200 text-xs font-bold transition-all shadow-md shadow-purple-950/40 cursor-pointer active:scale-98"
-                  >
-                    <Upload className="w-4 h-4 text-purple-300" />
-                    <span>{isCustomVRM ? 'Change .VRM File' : 'Upload Custom .VRM'}</span>
-                  </button>
-
-                  {onResetCamera && (
-                    <button
-                      onClick={onResetCamera}
-                      title="Reset View Position"
-                      className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white transition cursor-pointer active:scale-95"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                    </button>
+                <div className="flex flex-col gap-2 mt-1">
+                  {onSelectVrmPreset && (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { url: '/avatar_c.vrm', label: 'Original' },
+                        { url: '/avatar_b.vrm', label: 'Model B' },
+                        { url: '/avatar.vrm', label: 'Model C' },
+                      ].map((preset) => {
+                        const active = !isCustomVRM && activeVrmUrl === preset.url;
+                        return (
+                          <button
+                            key={preset.url}
+                            onClick={() => onSelectVrmPreset(preset.url)}
+                            className={`py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer active:scale-95 ${
+                              active
+                                ? 'bg-purple-500/30 text-purple-200 border border-purple-400/60 font-bold'
+                                : 'bg-black/40 hover:bg-black/60 text-white/60 border border-white/10'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
+
+                  {isCustomVRM && customVrmName && (
+                    <div className="text-[10px] text-purple-300/90 truncate px-1">
+                      Active: {customVrmName}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gradient-to-r from-purple-600/40 via-violet-600/40 to-indigo-600/40 hover:from-purple-600/60 hover:to-indigo-600/60 border border-purple-400/50 text-purple-200 text-xs font-bold transition-all shadow-md shadow-purple-950/40 cursor-pointer active:scale-98"
+                    >
+                      <Upload className="w-4 h-4 text-purple-300" />
+                      <span>{isCustomVRM ? 'Change .VRM File' : 'Upload Custom .VRM'}</span>
+                    </button>
+
+                    {(onResetCustomVRM || onResetCamera) && (
+                      <button
+                        onClick={() => {
+                          if (isCustomVRM && onResetCustomVRM) {
+                            onResetCustomVRM();
+                          } else if (onResetCamera) {
+                            onResetCamera();
+                          }
+                        }}
+                        title={isCustomVRM ? 'Reset to Original Kira' : 'Reset View Position'}
+                        className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white transition cursor-pointer active:scale-95"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

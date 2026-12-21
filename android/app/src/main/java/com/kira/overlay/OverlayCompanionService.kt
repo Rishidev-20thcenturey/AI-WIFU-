@@ -41,6 +41,8 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -53,6 +55,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.hypot
@@ -100,6 +103,8 @@ class OverlayCompanionService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeUrl: String = MainActivity.DEFAULT_APP_URL
     private var activeSize: String = "medium"
+    private var activeVrmMode: String = "default"
+    private var activeVrmVersion: Long = 0L
     private var isCaptureInFlight = false
     private var isAvatarVisible = true
     private var isSlotUnfolded = false
@@ -151,9 +156,12 @@ class OverlayCompanionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
         isAutoRoamEnabled = prefs.getBoolean(KEY_AUTO_ROAM, true)
+        activeVrmMode = prefs.getString(MainActivity.KEY_VRM_MODE, "default") ?: "default"
+        activeVrmVersion = prefs.getLong(MainActivity.KEY_CUSTOM_VRM_VER, 0L)
         createNotificationChannel()
     }
 
@@ -171,6 +179,15 @@ class OverlayCompanionService : Service() {
                 toggleAutoRoam()
                 return START_STICKY
             }
+            ACTION_UPDATE_VRM -> {
+                val nextMode = intent.getStringExtra(EXTRA_VRM_MODE)
+                if (!nextMode.isNullOrBlank()) {
+                    activeVrmMode = nextMode
+                }
+                activeVrmVersion = intent.getLongExtra(EXTRA_VRM_VER, System.currentTimeMillis())
+                syncVrmToWebView()
+                return START_STICKY
+            }
         }
 
         val providedUrl = intent?.getStringExtra(EXTRA_URL)
@@ -178,6 +195,13 @@ class OverlayCompanionService : Service() {
 
         val providedSize = intent?.getStringExtra(EXTRA_SIZE)
         if (!providedSize.isNullOrBlank()) activeSize = providedSize
+
+        val providedVrmMode = intent?.getStringExtra(EXTRA_VRM_MODE)
+        if (!providedVrmMode.isNullOrBlank()) activeVrmMode = providedVrmMode
+
+        if (intent?.hasExtra(EXTRA_VRM_VER) == true) {
+            activeVrmVersion = intent.getLongExtra(EXTRA_VRM_VER, 0L)
+        }
 
         val projCode = intent?.getIntExtra(EXTRA_PROJECTION_CODE, Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
@@ -737,10 +761,39 @@ class OverlayCompanionService : Service() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
-                    request: android.webkit.WebResourceRequest?
+                    request: WebResourceRequest?
                 ): Boolean {
                     val target = request?.url ?: return false
                     return target.scheme != "https"
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val reqUrl = request?.url ?: return null
+                    if (reqUrl.path == CUSTOM_VRM_WEB_PATH) {
+                        val customFile = File(filesDir, MainActivity.CUSTOM_VRM_FILENAME)
+                        if (customFile.exists() && customFile.isFile) {
+                            return try {
+                                val headers = mapOf(
+                                    "Access-Control-Allow-Origin" to "*",
+                                    "Cache-Control" to "no-store, max-age=0"
+                                )
+                                WebResourceResponse(
+                                    "model/gltf-binary",
+                                    null,
+                                    200,
+                                    "OK",
+                                    headers,
+                                    FileInputStream(customFile)
+                                )
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                    return super.shouldInterceptRequest(view, request)
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -1056,14 +1109,38 @@ class OverlayCompanionService : Service() {
         }
     }
 
+    private fun effectiveVrmMode(): String {
+        if (activeVrmMode == "custom" && !File(filesDir, MainActivity.CUSTOM_VRM_FILENAME).exists()) {
+            return "default"
+        }
+        return activeVrmMode
+    }
+
+    private fun resolveVrmUrlForJs(): String {
+        return when (effectiveVrmMode()) {
+            "custom" -> "$CUSTOM_VRM_WEB_PATH?v=${if (activeVrmVersion > 0L) activeVrmVersion else System.currentTimeMillis()}"
+            "preset_b" -> "/avatar_b.vrm"
+            "preset_a" -> "/avatar.vrm"
+            else -> "/avatar_c.vrm"
+        }
+    }
+
+    private fun syncVrmToWebView() {
+        val nextUrl = resolveVrmUrlForJs()
+        sendJsCommand("setVrmUrl", nextUrl)
+    }
+
     private fun loadOverlayUrl() {
         val base = activeUrl.trimEnd('/')
-        val overlayUrl = Uri.parse(base)
+        val mode = effectiveVrmMode()
+        val builder = Uri.parse(base)
             .buildUpon()
             .appendQueryParameter("overlay", "true")
-            .build()
-            .toString()
-        webView?.loadUrl(overlayUrl)
+            .appendQueryParameter("vrm", mode)
+        if (mode == "custom") {
+            builder.appendQueryParameter("v", (if (activeVrmVersion > 0L) activeVrmVersion else System.currentTimeMillis()).toString())
+        }
+        webView?.loadUrl(builder.build().toString())
     }
 
     private fun captureRealScreenAndSend() {
@@ -1240,6 +1317,7 @@ class OverlayCompanionService : Service() {
         }
         avatarView = null
         controlsView = null
+        isServiceRunning = false
         super.onDestroy()
     }
 
@@ -1285,6 +1363,9 @@ class OverlayCompanionService : Service() {
     }
 
     companion object {
+        @Volatile
+        var isServiceRunning = false
+        const val CUSTOM_VRM_WEB_PATH = "/__kira_local__/custom.vrm"
         const val CHANNEL_ID = "kira_overlay_channel"
         const val NOTIF_ID = 7001
         const val KEY_AUTO_ROAM = "auto_roam_enabled"
@@ -1294,8 +1375,11 @@ class OverlayCompanionService : Service() {
         const val ACTION_STOP = "com.kira.overlay.ACTION_STOP"
         const val ACTION_SEE_SCREEN = "com.kira.overlay.ACTION_SEE_SCREEN"
         const val ACTION_TOGGLE_ROAM = "com.kira.overlay.ACTION_TOGGLE_ROAM"
+        const val ACTION_UPDATE_VRM = "com.kira.overlay.ACTION_UPDATE_VRM"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_SIZE = "extra_size"
+        const val EXTRA_VRM_MODE = "extra_vrm_mode"
+        const val EXTRA_VRM_VER = "extra_vrm_ver"
         const val EXTRA_PROJECTION_CODE = "extra_projection_code"
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"
     }
