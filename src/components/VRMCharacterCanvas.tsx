@@ -3932,83 +3932,9 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
         </div>
       )}
 
-      {/* Quick Interactive Emote & Gesture Triggers & Avatar Switcher - Hidden in clean Light Studio & OS Stage modes */}
+      {/* Avatar Switcher - Hidden in clean Light Studio & OS Stage modes (expressions are auto-driven by voice) */}
       {!isLightStudio && !osStageMode && (
         <div className="no-scrollbar absolute bottom-2 sm:bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-2xl border border-white/15 shadow-2xl shadow-black/70 overflow-x-auto max-w-[calc(100%-1rem)] sm:max-w-[92%] lg:max-w-3xl">
-          <button
-            onClick={() => triggerPhysicalReaction('wave')}
-            title="Wave Hello Gesture"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500/30 to-yellow-500/30 hover:from-amber-500/50 hover:to-yellow-500/50 text-amber-200 border border-amber-400/50 shadow-md hover:shadow-amber-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">👋</span>
-            <span className="text-[11px] tracking-wide">Wave</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('pat')}
-            title="Headpat Reaction"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-pink-500/30 to-rose-500/30 hover:from-pink-500/50 hover:to-rose-500/50 text-pink-200 border border-pink-400/50 shadow-md hover:shadow-pink-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">💖</span>
-            <span className="text-[11px] tracking-wide">Headpat</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('shy')}
-            title="Shy Rosy Cheeks"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-fuchsia-500/30 to-purple-500/30 hover:from-fuchsia-500/50 hover:to-purple-500/50 text-fuchsia-200 border border-fuchsia-400/50 shadow-md hover:shadow-fuchsia-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">🌸</span>
-            <span className="text-[11px] tracking-wide">Shy</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('embarrassed')}
-            title="Flustered Red Face & Blush"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-rose-500/30 to-pink-500/30 hover:from-rose-500/50 hover:to-pink-500/50 text-rose-200 border border-rose-400/50 shadow-md hover:shadow-rose-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">😳</span>
-            <span className="text-[11px] tracking-wide">Flustered</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('love')}
-            title="Starry Eyes Love"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-pink-500/30 to-fuchsia-500/30 hover:from-pink-500/50 hover:to-fuchsia-500/50 text-pink-200 border border-pink-400/50 shadow-md hover:shadow-pink-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">🤩</span>
-            <span className="text-[11px] tracking-wide">Love</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('wink')}
-            title="Playful Wink & Cat Smile"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-purple-500/30 to-indigo-500/30 hover:from-purple-500/50 hover:to-indigo-500/50 text-purple-200 border border-purple-400/50 shadow-md hover:shadow-purple-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">😉</span>
-            <span className="text-[11px] tracking-wide">Wink</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('angry')}
-            title="Angry / Pout Gesture"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-rose-500/30 to-red-500/30 hover:from-rose-500/50 hover:to-red-500/50 text-rose-200 border border-red-400/50 shadow-md hover:shadow-red-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">💢</span>
-            <span className="text-[11px] tracking-wide">Pout</span>
-          </button>
-
-          <button
-            onClick={() => triggerPhysicalReaction('surprised')}
-            title="Wide-Eyed Surprise"
-            className="relative px-3 py-2 min-h-[38px] rounded-xl text-xs font-bold bg-gradient-to-r from-cyan-500/30 to-sky-500/30 hover:from-cyan-500/50 hover:to-sky-500/50 text-cyan-200 border border-cyan-400/50 shadow-md hover:shadow-cyan-500/25 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
-          >
-            <span className="text-sm">😲</span>
-            <span className="text-[11px] tracking-wide">Shock</span>
-          </button>
-
-          <div className="w-[1px] h-5 bg-white/20 my-auto mx-1 shrink-0" />
-
           {/* Quick Avatar Preset Model Selectors */}
           <button
             onClick={() => loadVRMModel('/avatar_c.vrm')}

@@ -222,37 +222,7 @@ export const CompanionChatBar: React.FC<CompanionChatBarProps> = ({
                 </button>
               </div>
 
-              {/* Gestures & Quick Facial Reactions */}
-              {onTriggerQuickAction && (
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(
-                    [
-                      { id: 'wave', label: 'Wave', emoji: '👋' },
-                      { id: 'pat', label: 'Headpat', emoji: '💖' },
-                      { id: 'shy', label: 'Shy Blush', emoji: '🌸' },
-                      { id: 'embarrassed', label: 'Flustered', emoji: '😳' },
-                      { id: 'love', label: 'Love', emoji: '🤩' },
-                      { id: 'wink', label: 'Wink', emoji: '😉' },
-                      { id: 'angry', label: 'Pout', emoji: '💢' },
-                      { id: 'surprised', label: 'Shock', emoji: '😲' },
-                    ] as Array<{ id: FacialActionType; label: string; emoji: string }>
-                  ).map((act) => (
-                    <button
-                      key={act.id}
-                      onClick={() => {
-                        onTriggerQuickAction(act.id);
-                        setShowPlusMenu(false);
-                      }}
-                      className="py-1.5 px-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-[11px] font-medium text-slate-700 flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
-                    >
-                      <span>{act.emoji}</span>
-                      <span className="truncate">{act.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Feature Grid */}
+              {/* Feature Grid (facial expressions are now auto-driven by live voice & speech) */}
               <div className="grid grid-cols-4 gap-1.5">
                 <button
                   onClick={() => {

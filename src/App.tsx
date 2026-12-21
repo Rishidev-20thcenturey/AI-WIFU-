@@ -268,6 +268,7 @@ export default function App() {
   const overlaySubtitleTimerRef = useRef<number | null>(null);
   const androidTtsVisemeTimerRef = useRef<number | null>(null);
   const androidTtsDoneCallbackRef = useRef<(() => void) | null>(null);
+  const autoVoiceExprTimersRef = useRef<number[]>([]);
   const [stageMode, setStageMode] = useState<OSStageMode>(() => {
     try {
       const saved = localStorage.getItem('KIRA_STAGE_MODE');
@@ -435,6 +436,10 @@ export default function App() {
       }
 
       audioEngine.stopPlayback();
+      if (autoVoiceExprTimersRef.current.length > 0) {
+        autoVoiceExprTimersRef.current.forEach((id) => clearTimeout(id));
+        autoVoiceExprTimersRef.current = [];
+      }
       if (window.KiraAndroid?.stopSpeaking) {
         window.KiraAndroid.stopSpeaking();
       }
@@ -451,6 +456,44 @@ export default function App() {
         return;
       }
       setIsTalking(true);
+      setCurrentEmotion(emotion);
+
+      // Schedule auto voice expressions clause-by-clause specifically for KIRA speaking
+      // (distinct from reactive listening expressions when the USER speaks)
+      const clauses = text
+        .split(/(?<=[.!?—,…])\s+|(?<=,)\s+/)
+        .map((c) => c.trim())
+        .filter((c) => c.length > 1);
+      if (clauses.length > 0) {
+        let elapsedMs = 0;
+        clauses.forEach((clause, idx) => {
+          const timerId = window.setTimeout(() => {
+            if (playbackIdRef.current !== currentPlaybackId || !isCompanionSpeakingRef.current) return;
+            const lower = clause.toLowerCase();
+            // Expressive speaking beats distinct from user listening reactions
+            const matched = triggerVoiceFacialReaction(clause, 'companion', { silent: true });
+            if (!matched) {
+              if (clause.includes('!')) {
+                setCurrentEmotion(idx % 2 === 0 ? 'excited' : 'smug');
+              } else if (clause.includes('?')) {
+                setCurrentEmotion('thinking');
+              } else if (/(haha|hehe|ehehe|tease|silly|dummy|baka)/.test(lower)) {
+                setCurrentEmotion(idx % 2 === 0 ? 'wink' : 'smug');
+              } else if (/(wait|stop|no|careful|scam|danger)/.test(lower)) {
+                setCurrentEmotion('surprised');
+              } else if (/(blush|shy|cute|sweet|love|heart|flustered)/.test(lower)) {
+                setCurrentEmotion(idx % 2 === 0 ? 'shy' : 'embarrassed');
+              } else {
+                const speakCycle: EmotionType[] = [emotion, 'happy', 'wink', emotion];
+                setCurrentEmotion(speakCycle[idx % speakCycle.length]);
+              }
+            }
+          }, elapsedMs);
+          autoVoiceExprTimersRef.current.push(timerId);
+          elapsedMs += Math.max(1150, Math.min(2600, clause.length * 68));
+        });
+      }
+
       if (isNativeOverlay && text.trim()) {
         setOverlaySubtitle(text.trim());
         if (overlaySubtitleTimerRef.current) clearTimeout(overlaySubtitleTimerRef.current);
@@ -466,6 +509,10 @@ export default function App() {
           watchdogTimer = null;
         }
         if (playbackIdRef.current === currentPlaybackId) {
+          if (autoVoiceExprTimersRef.current.length > 0) {
+            autoVoiceExprTimersRef.current.forEach((id) => clearTimeout(id));
+            autoVoiceExprTimersRef.current = [];
+          }
           if (androidTtsVisemeTimerRef.current !== null) {
             clearInterval(androidTtsVisemeTimerRef.current);
             androidTtsVisemeTimerRef.current = null;
@@ -612,7 +659,7 @@ export default function App() {
         onPlaybackDone
       );
     },
-    [isMuted, isLiveVoiceCallActive, isNativeOverlay, voiceSettings, restartListeningIfLive]
+    [isMuted, isLiveVoiceCallActive, isNativeOverlay, voiceSettings, restartListeningIfLive, triggerVoiceFacialReaction]
   );
 
   // Knock on Capsule Glass handler

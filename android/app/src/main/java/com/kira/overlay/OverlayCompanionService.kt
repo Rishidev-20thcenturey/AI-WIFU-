@@ -53,19 +53,33 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
 
+/**
+ * Two-window floating overlay service:
+ *  - Window A (avatarView): transparent 3D WebView with FLAG_NOT_TOUCHABLE by default,
+ *    so 100% of taps on empty space / icons behind Kira pass straight through to Android!
+ *  - Window B (controlsView): tiny touchable pill + foldable tab slot ONLY wrapping its own
+ *    compact bounds, allowing drag, See Screen, Voice, Walk (auto-roam), Chat, Tap Pass/Pat,
+ *    Size, Sound/Mute, and Hide.
+ */
 class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
 
     private lateinit var windowManager: WindowManager
-    private var rootView: LinearLayout? = null
+
+    // Window A: Transparent avatar (pass-through by default!)
+    private var avatarView: FrameLayout? = null
+    private var avatarParams: WindowManager.LayoutParams? = null
     private var webView: WebView? = null
-    private var webViewWrapper: FrameLayout? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
+
+    // Window B: Compact touchable pill + foldable tab slot
+    private var controlsView: LinearLayout? = null
+    private var controlsParams: WindowManager.LayoutParams? = null
     private var foldDrawer: LinearLayout? = null
     private var foldArrowBtn: TextView? = null
     private var voiceTabBtn: TextView? = null
     private var walkTabBtn: TextView? = null
     private var chatTabBtn: TextView? = null
     private var soundTabBtn: TextView? = null
+    private var tapModeTabBtn: TextView? = null
     private var sizeTabBtn: TextView? = null
     private var hideTabBtn: TextView? = null
 
@@ -82,13 +96,18 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     private var isCaptureInFlight = false
     private var isAvatarVisible = true
     private var isSlotUnfolded = false
-    private var isAutoRoamEnabled = false // OFF by default — toggled from the folding slot!
+    private var isAutoRoamEnabled = false // OFF by default
     private var isChatFocused = false
+    private var isAvatarTouchable = false // OFF by default => taps pass through to background apps!
     private var isVoiceMuted = false
     private var isListeningActive = false
     private var isUserDragging = false
 
-    // Free autonomous roaming state
+    // Shared top-left anchor coordinates synced across both windows
+    private var anchorX = 0
+    private var anchorY = 0
+
+    // Autonomous roaming state
     private var roamVx = 2.6f
     private var roamVy = 0.7f
     private var roamPauseTicks = 0
@@ -128,16 +147,13 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                 )
                 engine.setPitch(1.26f)
                 engine.setSpeechRate(1.04f)
-                // Prefer natural female English voice when available on device
                 try {
                     val preferred = engine.voices?.firstOrNull { v ->
                         val n = v.name.lowercase(Locale.US)
                         v.locale.language == "en" && !v.isNetworkConnectionRequired &&
                             (n.contains("female") || n.contains("sfg") || n.contains("tpf") || n.contains("iob"))
                     }
-                    if (preferred != null) {
-                        engine.voice = preferred
-                    }
+                    if (preferred != null) engine.voice = preferred
                 } catch (_: Exception) {
                 }
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -209,11 +225,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             }
             ServiceCompat.startForeground(this, NOTIF_ID, notification, fgsType)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val fgsType = if (hasProjection) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            } else {
-                0
-            }
+            val fgsType = if (hasProjection) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
             ServiceCompat.startForeground(this, NOTIF_ID, notification, fgsType)
         } else {
             startForeground(NOTIF_ID, notification)
@@ -223,8 +235,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             initMediaProjection(projCode, projData)
         }
 
-        if (rootView == null) {
-            createOverlayWindow()
+        if (controlsView == null) {
+            createOverlayWindows()
         } else {
             loadOverlayUrl()
         }
@@ -244,9 +256,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         mediaProjection = projection
     }
 
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
-    }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun overlayDimensionsDp(size: String): Pair<Int, Int> {
         return when (size) {
@@ -254,6 +264,10 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             "large" -> 285 to 410
             else -> 235 to 335
         }
+    }
+
+    private fun controlsHeightPx(): Int {
+        return dp(38) + if (isSlotUnfolded) dp(82) else 0
     }
 
     private fun pillBackground(colorHex: String, radiusDp: Int = 18, strokeHex: String = "#CBD5E1"): GradientDrawable {
@@ -278,13 +292,18 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
             isSingleLine = true
             setTextColor(Color.parseColor(textHex))
-            setPadding(dp(6), dp(7), dp(6), dp(7))
+            setPadding(dp(5), dp(7), dp(5), dp(7))
             background = pillBackground(bgHex, 12, strokeHex)
             setOnClickListener { onClick() }
         }
     }
 
-    private fun styleTabButton(btn: TextView?, active: Boolean, activeBg: String = "#0284C7", activeText: String = "#FFFFFF") {
+    private fun styleTabButton(
+        btn: TextView?,
+        active: Boolean,
+        activeBg: String = "#0284C7",
+        activeText: String = "#FFFFFF"
+    ) {
         btn ?: return
         if (active) {
             btn.background = pillBackground(activeBg, 12, activeBg)
@@ -295,46 +314,65 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun updateWindowHeightAndWidth() {
-        val lp = layoutParams ?: return
-        val root = rootView ?: return
-        val (wDp, hDp) = overlayDimensionsDp(activeSize)
-        val drawerH = if (isSlotUnfolded) dp(82) else 0
-        val avatarH = if (isAvatarVisible) dp(hDp) else 0
-        val desiredW = if (isSlotUnfolded) max(dp(wDp), dp(256)) else dp(wDp)
-
-        lp.width = desiredW
-        lp.height = dp(38) + drawerH + avatarH
-
-        val maxX = (resources.displayMetrics.widthPixels - lp.width).coerceAtLeast(0)
-        val maxY = (resources.displayMetrics.heightPixels - lp.height).coerceAtLeast(0)
-        lp.x = lp.x.coerceIn(0, maxX)
-        lp.y = lp.y.coerceIn(0, maxY)
-
-        webViewWrapper?.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            if (isAvatarVisible) dp(hDp) else 0
-        )
-
+    private fun applyAvatarFlags() {
+        val ap = avatarParams ?: return
+        val av = avatarView ?: return
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        // Only intercept touches on the avatar when user explicitly enables Chat or Tap: Pat mode!
+        if (!isChatFocused) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        if (!isAvatarTouchable && !isChatFocused) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        ap.flags = flags
         try {
-            windowManager.updateViewLayout(root, lp)
+            windowManager.updateViewLayout(av, ap)
         } catch (_: Exception) {
         }
     }
 
-    private fun updateKeyboardFocusable(focusable: Boolean) {
-        val lp = layoutParams ?: return
-        val root = rootView ?: return
-        val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        lp.flags = if (focusable) {
-            baseFlags
-        } else {
-            baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    private fun syncWindowPositionsAndSizes() {
+        val (wDp, hDp) = overlayDimensionsDp(activeSize)
+        val ctrlW = if (isSlotUnfolded) max(dp(wDp), dp(264)) else dp(wDp)
+        val ctrlH = controlsHeightPx()
+        val avW = dp(wDp)
+        val avH = dp(hDp)
+        val totalH = ctrlH + if (isAvatarVisible) avH else 0
+
+        val metrics = resources.displayMetrics
+        val maxX = max(0, metrics.widthPixels - max(ctrlW, avW))
+        val maxY = max(0, metrics.heightPixels - totalH)
+        anchorX = anchorX.coerceIn(0, maxX)
+        anchorY = anchorY.coerceIn(0, maxY)
+
+        controlsParams?.let { cp ->
+            cp.width = ctrlW
+            cp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            cp.x = anchorX
+            cp.y = anchorY
+            controlsView?.let { cv ->
+                try {
+                    windowManager.updateViewLayout(cv, cp)
+                } catch (_: Exception) {
+                }
+            }
         }
-        try {
-            windowManager.updateViewLayout(root, lp)
-        } catch (_: Exception) {
+
+        avatarParams?.let { ap ->
+            ap.width = avW
+            ap.height = avH
+            // Center avatar beneath the control pill
+            ap.x = anchorX + ((ctrlW - avW) / 2).coerceAtLeast(0)
+            ap.y = anchorY + ctrlH
+            avatarView?.let { av ->
+                av.visibility = if (isAvatarVisible) View.VISIBLE else View.GONE
+                try {
+                    windowManager.updateViewLayout(av, ap)
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -350,7 +388,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         isSlotUnfolded = !isSlotUnfolded
         foldDrawer?.visibility = if (isSlotUnfolded) View.VISIBLE else View.GONE
         foldArrowBtn?.text = if (isSlotUnfolded) "▴" else "▾"
-        updateWindowHeightAndWidth()
+        syncWindowPositionsAndSizes()
     }
 
     private fun toggleAutoRoam() {
@@ -361,24 +399,26 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         if (isAutoRoamEnabled) {
             roamPauseTicks = 0
             roamVx = if (Random.nextBoolean()) 2.8f else -2.8f
-            roamVy = (Random.nextFloat() - 0.5f) * 1.4f
+            roamVy = (Random.nextFloat() - 0.5f) * 1.3f
             mainHandler.post(roamRunnable)
-            sendJsCommand("setWalkDir", if (roamVx >= 0f) "1" else "-1")
             lastWalkDirSent = if (roamVx >= 0f) 1 else -1
+            sendJsCommand("setWalkDir", lastWalkDirSent.toString())
         } else {
-            sendJsCommand("setWalkDir", "0")
             lastWalkDirSent = 0
+            sendJsCommand("setWalkDir", "0")
         }
     }
 
     private fun stepAutoRoam() {
-        val lp = layoutParams ?: return
-        val root = rootView ?: return
+        val cp = controlsParams ?: return
+        val ap = avatarParams ?: return
         val metrics = resources.displayMetrics
-        val maxX = max(0, metrics.widthPixels - lp.width)
+        val totalW = max(cp.width, ap.width)
+        val totalH = controlsHeightPx() + if (isAvatarVisible) ap.height else 0
+        val maxX = max(0, metrics.widthPixels - totalW)
         val topPad = dp(36)
         val botPad = dp(90)
-        val maxY = max(topPad, metrics.heightPixels - lp.height - botPad)
+        val maxY = max(topPad, metrics.heightPixels - totalH - botPad)
 
         if (roamPauseTicks > 0) {
             roamPauseTicks--
@@ -389,14 +429,13 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        // Occasional playful pause to glance around
         if (Random.nextInt(1000) < 6) {
             roamPauseTicks = Random.nextInt(45, 95)
             return
         }
 
-        var nextX = lp.x + roamVx
-        var nextY = lp.y + roamVy
+        var nextX = anchorX + roamVx
+        var nextY = anchorY + roamVy
 
         if (nextX <= 0f) {
             nextX = 0f
@@ -414,8 +453,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             roamVy = -abs(roamVy)
         }
 
-        lp.x = nextX.toInt()
-        lp.y = nextY.toInt()
+        anchorX = nextX.toInt()
+        anchorY = nextY.toInt()
 
         val desiredDir = if (roamVx >= 0f) 1 else -1
         if (desiredDir != lastWalkDirSent) {
@@ -423,10 +462,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             sendJsCommand("setWalkDir", desiredDir.toString())
         }
 
-        try {
-            windowManager.updateViewLayout(root, lp)
-        } catch (_: Exception) {
-        }
+        syncWindowPositionsAndSizes()
     }
 
     private fun speakNativeTts(text: String) {
@@ -459,34 +495,88 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             .edit()
             .putString(MainActivity.KEY_SIZE, activeSize)
             .apply()
-        val label = when (activeSize) {
+        sizeTabBtn?.text = when (activeSize) {
             "small" -> "Size: S"
             "large" -> "Size: L"
             else -> "Size: M"
         }
-        sizeTabBtn?.text = label
-        updateWindowHeightAndWidth()
-    }
-
-    private fun openFullWebApp() {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(activeUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Could not open browser.", Toast.LENGTH_SHORT).show()
-        }
+        syncWindowPositionsAndSizes()
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    private fun createOverlayWindow() {
+    private fun createOverlayWindows() {
         val (wDp, hDp) = overlayDimensionsDp(activeSize)
         val metrics: DisplayMetrics = resources.displayMetrics
+        anchorX = (metrics.widthPixels - dp(wDp) - dp(12)).coerceAtLeast(0)
+        anchorY = metrics.heightPixels / 3
 
-        val params = WindowManager.LayoutParams(
+        // 1. WINDOW A: Transparent Avatar WebView (FLAG_NOT_TOUCHABLE by default so background icons ALWAYS work!)
+        val aParams = WindowManager.LayoutParams(
             dp(wDp),
-            dp(hDp) + dp(38),
+            dp(hDp),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = anchorX
+            y = anchorY + dp(38)
+        }
+        avatarParams = aParams
+
+        val aContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        val wv = WebView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+                allowFileAccess = false
+                allowContentAccess = false
+            }
+            addJavascriptInterface(AndroidBridge(), "KiraAndroid")
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): Boolean {
+                    val target = request?.url ?: return false
+                    return target.scheme != "https"
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    request?.grant(request.resources)
+                }
+            }
+        }
+
+        aContainer.addView(
+            wv,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        windowManager.addView(aContainer, aParams)
+        avatarView = aContainer
+        webView = wv
+
+        // 2. WINDOW B: Compact Touchable Pill & Folding Tab Slot (ONLY covers its own small bounds!)
+        val cParams = WindowManager.LayoutParams(
+            dp(wDp),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -494,17 +584,17 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (metrics.widthPixels - dp(wDp) - dp(12)).coerceAtLeast(0)
-            y = (metrics.heightPixels / 3)
+            x = anchorX
+            y = anchorY
         }
-        layoutParams = params
+        controlsParams = cParams
 
-        val container = LinearLayout(this).apply {
+        val cContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.TRANSPARENT)
         }
 
-        // Top compact draggable pill bar: [⋮⋮ Kira | ▾ | See | ✕]
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -518,7 +608,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             typeface = Typeface.DEFAULT_BOLD
             isSingleLine = true
             setTextColor(Color.parseColor("#0F172A"))
-            setPadding(dp(2), dp(2), dp(8), dp(2))
+            setPadding(dp(2), dp(2), dp(6), dp(2))
             setOnClickListener { toggleFoldSlot() }
         }
         bar.addView(dragLabel)
@@ -528,7 +618,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#0284C7"))
-            setPadding(dp(6), dp(2), dp(8), dp(2))
+            setPadding(dp(4), dp(2), dp(8), dp(2))
             setOnClickListener { toggleFoldSlot() }
         }
         foldArrowBtn = arrowBtn
@@ -556,18 +646,16 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
         bar.addView(closeBtn)
 
-        // Dragging the top pill moves Kira freely across the real Android screen
-        var initialX = 0
-        var initialY = 0
+        var startAnchorX = 0
+        var startAnchorY = 0
         var touchStartX = 0f
         var touchStartY = 0f
         var dragged = false
         bar.setOnTouchListener { _, event ->
-            val lp = layoutParams ?: return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = lp.x
-                    initialY = lp.y
+                    startAnchorX = anchorX
+                    startAnchorY = anchorY
                     touchStartX = event.rawX
                     touchStartY = event.rawY
                     dragged = false
@@ -579,11 +667,9 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                     val dy = (event.rawY - touchStartY).toInt()
                     if (abs(dx) > 6 || abs(dy) > 6) {
                         dragged = true
-                        val maxX = max(0, resources.displayMetrics.widthPixels - lp.width)
-                        val maxY = max(0, resources.displayMetrics.heightPixels - dp(48))
-                        lp.x = min(maxX, max(0, initialX + dx))
-                        lp.y = min(maxY, max(0, initialY + dy))
-                        windowManager.updateViewLayout(container, lp)
+                        anchorX = startAnchorX + dx
+                        anchorY = startAnchorY + dy
+                        syncWindowPositionsAndSizes()
                         true
                     } else {
                         false
@@ -597,7 +683,6 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             }
         }
 
-        // Unfoldable 2-Row Folding Tab Slot
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -645,7 +730,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         val cBtn = makeTabButton("Chat") {
             isChatFocused = !isChatFocused
             styleTabButton(chatTabBtn, isChatFocused, "#0284C7", "#FFFFFF")
-            updateKeyboardFocusable(isChatFocused)
+            applyAvatarFlags()
             sendJsCommand("toggleChat", if (isChatFocused) "1" else "0")
         }
         chatTabBtn = cBtn
@@ -655,7 +740,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         row1.addView(wBtn, btnParams(4))
         row1.addView(cBtn, btnParams(0))
 
-        // Row 2: Sound | Size | App | Hide
+        // Row 2: Sound | Tap: Pass/Pat | Size | Hide
         val sndBtn = makeTabButton("Sound", "#DCFCE7", "#166534", "#86EFAC") {
             isVoiceMuted = !isVoiceMuted
             if (isVoiceMuted) {
@@ -671,34 +756,48 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
         soundTabBtn = sndBtn
 
-        val sizeLabel = when (activeSize) {
-            "small" -> "Size: S"
-            "large" -> "Size: L"
-            else -> "Size: M"
+        val tBtn = makeTabButton("Pass", "#DCFCE7", "#166534", "#86EFAC") {
+            isAvatarTouchable = !isAvatarTouchable
+            if (isAvatarTouchable) {
+                tapModeTabBtn?.text = "Pat"
+                styleTabButton(tapModeTabBtn, true, "#0284C7", "#FFFFFF")
+                Toast.makeText(this, "Tap mode: Pat/drag Kira", Toast.LENGTH_SHORT).show()
+            } else {
+                tapModeTabBtn?.text = "Pass"
+                tapModeTabBtn?.background = pillBackground("#DCFCE7", 12, "#86EFAC")
+                tapModeTabBtn?.setTextColor(Color.parseColor("#166534"))
+                Toast.makeText(this, "Pass-through ON: background icons work", Toast.LENGTH_SHORT).show()
+            }
+            applyAvatarFlags()
         }
-        val szBtn = makeTabButton(sizeLabel) { cycleOverlaySize() }
-        sizeTabBtn = szBtn
+        tapModeTabBtn = tBtn
 
-        val appBtn = makeTabButton("App") { openFullWebApp() }
+        val szBtn = makeTabButton(
+            when (activeSize) {
+                "small" -> "Size: S"
+                "large" -> "Size: L"
+                else -> "Size: M"
+            }
+        ) { cycleOverlaySize() }
+        sizeTabBtn = szBtn
 
         val hBtn = makeTabButton("Hide") {
             isAvatarVisible = !isAvatarVisible
-            webView?.visibility = if (isAvatarVisible) View.VISIBLE else View.GONE
             hideTabBtn?.text = if (isAvatarVisible) "Hide" else "Show"
             styleTabButton(hideTabBtn, !isAvatarVisible, "#0F172A", "#FFFFFF")
             if (!isAvatarVisible && isChatFocused) {
                 isChatFocused = false
                 styleTabButton(chatTabBtn, false)
-                updateKeyboardFocusable(false)
+                applyAvatarFlags()
                 sendJsCommand("toggleChat", "0")
             }
-            updateWindowHeightAndWidth()
+            syncWindowPositionsAndSizes()
         }
         hideTabBtn = hBtn
 
         row2.addView(sndBtn, btnParams(4))
+        row2.addView(tBtn, btnParams(4))
         row2.addView(szBtn, btnParams(4))
-        row2.addView(appBtn, btnParams(4))
         row2.addView(hBtn, btnParams(0))
 
         drawer.addView(
@@ -717,79 +816,25 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         )
         foldDrawer = drawer
 
-        val wvWrapper = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        webViewWrapper = wvWrapper
-
-        val wv = WebView(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                cacheMode = WebSettings.LOAD_DEFAULT
-                allowFileAccess = false
-                allowContentAccess = false
-            }
-            addJavascriptInterface(AndroidBridge(), "KiraAndroid")
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: android.webkit.WebResourceRequest?
-                ): Boolean {
-                    val target = request?.url ?: return false
-                    return target.scheme != "https"
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest?) {
-                    request?.grant(request.resources)
-                }
-            }
-        }
-
-        wvWrapper.addView(
-            wv,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        container.addView(
+        cContainer.addView(
             bar,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 dp(34)
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(4)
-            }
+            ).apply { bottomMargin = dp(4) }
         )
-        container.addView(
+        cContainer.addView(
             drawer,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(4)
-            }
-        )
-        container.addView(
-            wvWrapper,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(hDp)
             )
         )
 
-        windowManager.addView(container, params)
-        rootView = container
-        webView = wv
+        windowManager.addView(cContainer, cParams)
+        controlsView = cContainer
+
+        syncWindowPositionsAndSizes()
         loadOverlayUrl()
     }
 
@@ -816,7 +861,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         if (isCaptureInFlight) return
         isCaptureInFlight = true
 
-        rootView?.visibility = View.INVISIBLE
+        avatarView?.visibility = View.INVISIBLE
+        controlsView?.visibility = View.INVISIBLE
         mainHandler.postDelayed({
             try {
                 val metrics = resources.displayMetrics
@@ -867,7 +913,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                     imageReader?.close()
                     imageReader = null
 
-                    rootView?.visibility = View.VISIBLE
+                    if (isAvatarVisible) avatarView?.visibility = View.VISIBLE
+                    controlsView?.visibility = View.VISIBLE
                     isCaptureInFlight = false
 
                     if (!base64Jpeg.isNullOrBlank()) {
@@ -878,7 +925,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                     }
                 }, 140)
             } catch (_: Exception) {
-                rootView?.visibility = View.VISIBLE
+                if (isAvatarVisible) avatarView?.visibility = View.VISIBLE
+                controlsView?.visibility = View.VISIBLE
                 isCaptureInFlight = false
                 Toast.makeText(this, "Screen capture unavailable right now.", Toast.LENGTH_SHORT).show()
             }
@@ -953,13 +1001,20 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         releaseProjection()
         webView?.destroy()
         webView = null
-        rootView?.let {
+        avatarView?.let {
             try {
                 windowManager.removeView(it)
             } catch (_: Exception) {
             }
         }
-        rootView = null
+        controlsView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        avatarView = null
+        controlsView = null
         super.onDestroy()
     }
 
@@ -989,7 +1044,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             mainHandler.post {
                 isChatFocused = enabled
                 styleTabButton(chatTabBtn, enabled, "#0284C7", "#FFFFFF")
-                updateKeyboardFocusable(enabled)
+                applyAvatarFlags()
             }
         }
     }
