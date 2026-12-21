@@ -49,6 +49,7 @@ import androidx.core.app.ServiceCompat
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -57,9 +58,10 @@ import kotlin.random.Random
  * Two-window floating overlay service:
  *  - Window A (avatarView): transparent 3D WebView with FLAG_NOT_TOUCHABLE by default,
  *    so 100% of taps on empty space / icons behind Kira pass straight through to Android!
- *  - Window B (controlsView): tiny touchable pill + foldable tab slot ONLY wrapping its own
- *    compact bounds, allowing drag, See Screen, Voice, Walk (auto-roam), Chat, Tap Pass/Pat,
- *    Size, Sound/Mute, and Hide.
+ *  - Window B (controlsView): tiny touchable pill + foldable tab slot. Dragging the pill
+ *    (including directly on "⋮⋮ Kira"!) smoothly places Kira at ANY exact (X, Y) spot,
+ *    and when Walk is ON she picks random destinations around your phone and performs
+ *    random cute actions (wave, peek, shy blush, look around, wink, pout).
  */
 class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
 
@@ -96,29 +98,32 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     private var isCaptureInFlight = false
     private var isAvatarVisible = true
     private var isSlotUnfolded = false
-    private var isAutoRoamEnabled = false // OFF by default
+    private var isAutoRoamEnabled = true
     private var isChatFocused = false
-    private var isAvatarTouchable = false // OFF by default => taps pass through to background apps!
+    private var isAvatarTouchable = false
     private var isVoiceMuted = false
     private var isListeningActive = false
     private var isUserDragging = false
 
-    // Shared top-left anchor coordinates synced across both windows
-    private var anchorX = 0
-    private var anchorY = 0
+    // Shared exact (X, Y) anchor synced across both windows
+    private var anchorX = 0f
+    private var anchorY = 0f
 
-    // Autonomous roaming state
-    private var roamVx = 2.6f
-    private var roamVy = 0.7f
+    // Target-driven random roaming & idle behavior engine
+    private var roamTargetX = 0f
+    private var roamTargetY = 0f
+    private var hasRoamTarget = false
     private var roamPauseTicks = 0
     private var lastWalkDirSent = 0
+    private val randomIdleActions = listOf("wave", "shy", "look", "wink", "pout", "happy", "love", "peek")
+
     private val roamRunnable = object : Runnable {
         override fun run() {
             if (isAutoRoamEnabled && isAvatarVisible && !isUserDragging && !isChatFocused) {
-                stepAutoRoam()
+                stepRandomRoam()
             }
             if (isAutoRoamEnabled) {
-                mainHandler.postDelayed(this, 33L)
+                mainHandler.postDelayed(this, 24L)
             }
         }
     }
@@ -128,6 +133,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        isAutoRoamEnabled = prefs.getBoolean(KEY_AUTO_ROAM, true)
         createNotificationChannel()
         tts = TextToSpeech(this, this)
     }
@@ -266,9 +273,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun controlsHeightPx(): Int {
-        return dp(38) + if (isSlotUnfolded) dp(82) else 0
-    }
+    private fun controlsHeightPx(): Int = dp(38) + if (isSlotUnfolded) dp(82) else 0
 
     private fun pillBackground(colorHex: String, radiusDp: Int = 18, strokeHex: String = "#CBD5E1"): GradientDrawable {
         return GradientDrawable().apply {
@@ -319,7 +324,6 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         val av = avatarView ?: return
         var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        // Only intercept touches on the avatar when user explicitly enables Chat or Tap: Pat mode!
         if (!isChatFocused) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
@@ -333,25 +337,32 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun getScreenBounds(): Pair<Int, Int> {
+        val metrics = resources.displayMetrics
+        return metrics.widthPixels to metrics.heightPixels
+    }
+
     private fun syncWindowPositionsAndSizes() {
         val (wDp, hDp) = overlayDimensionsDp(activeSize)
         val ctrlW = if (isSlotUnfolded) max(dp(wDp), dp(264)) else dp(wDp)
         val ctrlH = controlsHeightPx()
         val avW = dp(wDp)
         val avH = dp(hDp)
-        val totalH = ctrlH + if (isAvatarVisible) avH else 0
+        val (screenW, screenH) = getScreenBounds()
 
-        val metrics = resources.displayMetrics
-        val maxX = max(0, metrics.widthPixels - max(ctrlW, avW))
-        val maxY = max(0, metrics.heightPixels - totalH)
-        anchorX = anchorX.coerceIn(0, maxX)
-        anchorY = anchorY.coerceIn(0, maxY)
+        // Allow placing Kira right up to screen edges & bottom dock (exact X-Y freedom!)
+        val minX = -dp(24)
+        val maxX = max(minX, screenW - dp(80))
+        val minY = dp(8)
+        val maxY = max(minY, screenH - dp(80))
+        anchorX = anchorX.coerceIn(minX.toFloat(), maxX.toFloat())
+        anchorY = anchorY.coerceIn(minY.toFloat(), maxY.toFloat())
 
         controlsParams?.let { cp ->
             cp.width = ctrlW
             cp.height = WindowManager.LayoutParams.WRAP_CONTENT
-            cp.x = anchorX
-            cp.y = anchorY
+            cp.x = anchorX.toInt()
+            cp.y = anchorY.toInt()
             controlsView?.let { cv ->
                 try {
                     windowManager.updateViewLayout(cv, cp)
@@ -363,9 +374,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         avatarParams?.let { ap ->
             ap.width = avW
             ap.height = avH
-            // Center avatar beneath the control pill
-            ap.x = anchorX + ((ctrlW - avW) / 2).coerceAtLeast(0)
-            ap.y = anchorY + ctrlH
+            ap.x = anchorX.toInt() + ((ctrlW - avW) / 2)
+            ap.y = anchorY.toInt() + ctrlH
             avatarView?.let { av ->
                 av.visibility = if (isAvatarVisible) View.VISIBLE else View.GONE
                 try {
@@ -374,6 +384,14 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                 }
             }
         }
+    }
+
+    private fun saveAnchorPosition() {
+        getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_ANCHOR_X, anchorX)
+            .putFloat(KEY_ANCHOR_Y, anchorY)
+            .apply()
     }
 
     private fun sendJsCommand(action: String, value: String = "") {
@@ -391,72 +409,97 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         syncWindowPositionsAndSizes()
     }
 
+    private fun pickRandomRoamDestination() {
+        val (wDp, hDp) = overlayDimensionsDp(activeSize)
+        val (screenW, screenH) = getScreenBounds()
+        val avW = dp(wDp)
+        val avH = dp(hDp)
+        val ctrlH = controlsHeightPx()
+
+        val maxX = max(dp(12), screenW - avW - dp(8))
+        val minY = dp(42)
+        val maxY = max(minY + 10, screenH - avH - ctrlH - dp(56))
+
+        // Occasionally pick an edge spot so she can peek from the side!
+        roamTargetX = if (Random.nextFloat() < 0.25f) {
+            if (Random.nextBoolean()) 0f else maxX.toFloat()
+        } else {
+            Random.nextFloat() * maxX.toFloat()
+        }
+        roamTargetY = minY + Random.nextFloat() * (maxY - minY).toFloat()
+        hasRoamTarget = true
+    }
+
     private fun toggleAutoRoam() {
         isAutoRoamEnabled = !isAutoRoamEnabled
+        getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_ROAM, isAutoRoamEnabled)
+            .apply()
         styleTabButton(walkTabBtn, isAutoRoamEnabled, "#0284C7", "#FFFFFF")
         walkTabBtn?.text = if (isAutoRoamEnabled) "Walk ON" else "Walk"
         mainHandler.removeCallbacks(roamRunnable)
         if (isAutoRoamEnabled) {
             roamPauseTicks = 0
-            roamVx = if (Random.nextBoolean()) 2.8f else -2.8f
-            roamVy = (Random.nextFloat() - 0.5f) * 1.3f
+            pickRandomRoamDestination()
             mainHandler.post(roamRunnable)
-            lastWalkDirSent = if (roamVx >= 0f) 1 else -1
-            sendJsCommand("setWalkDir", lastWalkDirSent.toString())
         } else {
+            hasRoamTarget = false
             lastWalkDirSent = 0
             sendJsCommand("setWalkDir", "0")
         }
     }
 
-    private fun stepAutoRoam() {
-        val cp = controlsParams ?: return
-        val ap = avatarParams ?: return
-        val metrics = resources.displayMetrics
-        val totalW = max(cp.width, ap.width)
-        val totalH = controlsHeightPx() + if (isAvatarVisible) ap.height else 0
-        val maxX = max(0, metrics.widthPixels - totalW)
-        val topPad = dp(36)
-        val botPad = dp(90)
-        val maxY = max(topPad, metrics.heightPixels - totalH - botPad)
-
+    private fun stepRandomRoam() {
         if (roamPauseTicks > 0) {
             roamPauseTicks--
             if (lastWalkDirSent != 0) {
                 lastWalkDirSent = 0
                 sendJsCommand("setWalkDir", "0")
             }
+            if (roamPauseTicks == 0) {
+                pickRandomRoamDestination()
+            }
             return
         }
 
-        if (Random.nextInt(1000) < 6) {
-            roamPauseTicks = Random.nextInt(45, 95)
+        if (!hasRoamTarget) {
+            pickRandomRoamDestination()
+        }
+
+        val dx = roamTargetX - anchorX
+        val dy = roamTargetY - anchorY
+        val dist = hypot(dx, dy)
+
+        if (dist < 10f) {
+            // Arrived at random spot! Stop, stand nicely, and do a random cute action!
+            anchorX = roamTargetX
+            anchorY = roamTargetY
+            syncWindowPositionsAndSizes()
+            lastWalkDirSent = 0
+            sendJsCommand("setWalkDir", "0")
+            hasRoamTarget = false
+            roamPauseTicks = Random.nextInt(105, 220) // ~2.5s - 5.2s cute pause
+
+            val (screenW, _) = getScreenBounds()
+            val nearEdge = anchorX <= dp(24) || anchorX >= screenW - dp(overlayDimensionsDp(activeSize).first + 32)
+            val action = if (nearEdge && Random.nextFloat() < 0.45f) {
+                "peek"
+            } else {
+                randomIdleActions[Random.nextInt(randomIdleActions.size)]
+            }
+            sendJsCommand("randomAction", action)
             return
         }
 
-        var nextX = anchorX + roamVx
-        var nextY = anchorY + roamVy
+        // Smooth natural walking speed (~3.4px per frame * density scale)
+        val stepPx = (2.6f * resources.displayMetrics.density).coerceIn(3.2f, 9.0f)
+        val moveX = (dx / dist) * stepPx
+        val moveY = (dy / dist) * stepPx
+        anchorX += moveX
+        anchorY += moveY
 
-        if (nextX <= 0f) {
-            nextX = 0f
-            roamVx = abs(roamVx)
-        } else if (nextX >= maxX.toFloat()) {
-            nextX = maxX.toFloat()
-            roamVx = -abs(roamVx)
-        }
-
-        if (nextY <= topPad.toFloat()) {
-            nextY = topPad.toFloat()
-            roamVy = abs(roamVy)
-        } else if (nextY >= maxY.toFloat()) {
-            nextY = maxY.toFloat()
-            roamVy = -abs(roamVy)
-        }
-
-        anchorX = nextX.toInt()
-        anchorY = nextY.toInt()
-
-        val desiredDir = if (roamVx >= 0f) 1 else -1
+        val desiredDir = if (dx >= 0f) 1 else -1
         if (desiredDir != lastWalkDirSent) {
             lastWalkDirSent = desiredDir
             sendJsCommand("setWalkDir", desiredDir.toString())
@@ -506,11 +549,12 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun createOverlayWindows() {
         val (wDp, hDp) = overlayDimensionsDp(activeSize)
-        val metrics: DisplayMetrics = resources.displayMetrics
-        anchorX = (metrics.widthPixels - dp(wDp) - dp(12)).coerceAtLeast(0)
-        anchorY = metrics.heightPixels / 3
+        val (screenW, screenH) = getScreenBounds()
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        anchorX = prefs.getFloat(KEY_ANCHOR_X, (screenW - dp(wDp) - dp(16)).coerceAtLeast(0).toFloat())
+        anchorY = prefs.getFloat(KEY_ANCHOR_Y, (screenH / 3f))
 
-        // 1. WINDOW A: Transparent Avatar WebView (FLAG_NOT_TOUCHABLE by default so background icons ALWAYS work!)
+        // 1. WINDOW A: Transparent Avatar WebView (FLAG_NOT_TOUCHABLE by default)
         val aParams = WindowManager.LayoutParams(
             dp(wDp),
             dp(hDp),
@@ -522,8 +566,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = anchorX
-            y = anchorY + dp(38)
+            x = anchorX.toInt()
+            y = anchorY.toInt() + dp(38)
         }
         avatarParams = aParams
 
@@ -573,7 +617,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         avatarView = aContainer
         webView = wv
 
-        // 2. WINDOW B: Compact Touchable Pill & Folding Tab Slot (ONLY covers its own small bounds!)
+        // 2. WINDOW B: Compact Touchable Pill & Folding Tab Slot
         val cParams = WindowManager.LayoutParams(
             dp(wDp),
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -584,8 +628,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = anchorX
-            y = anchorY
+            x = anchorX.toInt()
+            y = anchorY.toInt()
         }
         controlsParams = cParams
 
@@ -602,14 +646,14 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             background = pillBackground("#EBFFFFFF", 20, "#CBD5E1")
         }
 
+        // NO setOnClickListener on dragLabel! Unified touch listener handles BOTH tap (fold) and drag (exact X, Y)!
         val dragLabel = TextView(this).apply {
             text = "⋮⋮ Kira"
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             isSingleLine = true
             setTextColor(Color.parseColor("#0F172A"))
-            setPadding(dp(2), dp(2), dp(6), dp(2))
-            setOnClickListener { toggleFoldSlot() }
+            setPadding(dp(4), dp(4), dp(8), dp(4))
         }
         bar.addView(dragLabel)
 
@@ -646,42 +690,57 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
         bar.addView(closeBtn)
 
-        var startAnchorX = 0
-        var startAnchorY = 0
+        // Shared smooth drag/tap handler attached to BOTH dragLabel and bar!
+        var startAnchorX = 0f
+        var startAnchorY = 0f
         var touchStartX = 0f
         var touchStartY = 0f
-        var dragged = false
-        bar.setOnTouchListener { _, event ->
-            when (event.action) {
+        var didMove = false
+
+        val dragTouchListener = View.OnTouchListener { v, event ->
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startAnchorX = anchorX
                     startAnchorY = anchorY
                     touchStartX = event.rawX
                     touchStartY = event.rawY
-                    dragged = false
+                    didMove = false
                     isUserDragging = true
-                    false
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchStartX).toInt()
-                    val dy = (event.rawY - touchStartY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) {
-                        dragged = true
+                    val dx = event.rawX - touchStartX
+                    val dy = event.rawY - touchStartY
+                    if (!didMove && hypot(dx, dy) > dp(6)) {
+                        didMove = true
+                    }
+                    if (didMove) {
                         anchorX = startAnchorX + dx
                         anchorY = startAnchorY + dy
                         syncWindowPositionsAndSizes()
-                        true
-                    } else {
-                        false
                     }
+                    true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     isUserDragging = false
-                    dragged
+                    if (didMove) {
+                        // Save the exact spot the user placed her & pause briefly before roaming again!
+                        saveAnchorPosition()
+                        hasRoamTarget = false
+                        roamPauseTicks = Random.nextInt(130, 220)
+                        lastWalkDirSent = 0
+                        sendJsCommand("setWalkDir", "0")
+                    } else if (v === dragLabel || v === bar) {
+                        toggleFoldSlot()
+                    }
+                    true
                 }
                 else -> false
             }
         }
+        dragLabel.setOnTouchListener(dragTouchListener)
+        bar.setOnTouchListener(dragTouchListener)
 
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -722,9 +781,10 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             captureRealScreenAndSend()
         }
 
-        val wBtn = makeTabButton("Walk") {
+        val wBtn = makeTabButton(if (isAutoRoamEnabled) "Walk ON" else "Walk") {
             toggleAutoRoam()
         }
+        styleTabButton(wBtn, isAutoRoamEnabled, "#0284C7", "#FFFFFF")
         walkTabBtn = wBtn
 
         val cBtn = makeTabButton("Chat") {
@@ -761,7 +821,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             if (isAvatarTouchable) {
                 tapModeTabBtn?.text = "Pat"
                 styleTabButton(tapModeTabBtn, true, "#0284C7", "#FFFFFF")
-                Toast.makeText(this, "Tap mode: Pat/drag Kira", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Tap mode: Pat/rotate Kira", Toast.LENGTH_SHORT).show()
             } else {
                 tapModeTabBtn?.text = "Pass"
                 tapModeTabBtn?.background = pillBackground("#DCFCE7", 12, "#86EFAC")
@@ -836,6 +896,12 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
 
         syncWindowPositionsAndSizes()
         loadOverlayUrl()
+
+        // Start lively autonomous roaming loop immediately if Walk is enabled!
+        if (isAutoRoamEnabled) {
+            pickRandomRoamDestination()
+            mainHandler.postDelayed(roamRunnable, 1200L)
+        }
     }
 
     private fun loadOverlayUrl() {
@@ -1052,6 +1118,9 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val CHANNEL_ID = "kira_overlay_channel"
         const val NOTIF_ID = 7001
+        const val KEY_AUTO_ROAM = "auto_roam_enabled"
+        const val KEY_ANCHOR_X = "anchor_x"
+        const val KEY_ANCHOR_Y = "anchor_y"
         const val ACTION_START = "com.kira.overlay.ACTION_START"
         const val ACTION_STOP = "com.kira.overlay.ACTION_STOP"
         const val ACTION_SEE_SCREEN = "com.kira.overlay.ACTION_SEE_SCREEN"

@@ -1641,6 +1641,37 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           else setOverlayWalkDir(0);
           break;
         }
+        case 'randomAction': {
+          const act = value || 'happy';
+          if (act === 'wave') {
+            setCurrentEmotion('happy');
+            setExternalVrmAction({ type: 'wave', id: Date.now(), silent: true });
+            showOsCaption('Hey~!', 'happy', 0.5, 0.72, 1800);
+          } else if (act === 'shy') {
+            setCurrentEmotion('shy');
+            setExternalVrmAction({ type: 'shy', id: Date.now(), silent: true });
+          } else if (act === 'wink') {
+            setCurrentEmotion('wink');
+            setExternalVrmAction({ type: 'wink', id: Date.now(), silent: true });
+          } else if (act === 'pout') {
+            setCurrentEmotion('pout');
+            setExternalVrmAction({ type: 'angry', id: Date.now(), silent: true });
+            showOsCaption('Hmmph!', 'tease', 0.5, 0.72, 1800);
+          } else if (act === 'look') {
+            setCurrentEmotion('thinking');
+            showOsCaption('Ooh?', 'curious', 0.5, 0.72, 1600);
+          } else if (act === 'peek') {
+            setCurrentEmotion('surprised');
+            setExternalVrmAction({ type: 'wave', id: Date.now(), silent: true });
+            showOsCaption('Boo!', 'alert', 0.5, 0.72, 1700);
+          } else if (act === 'love') {
+            setCurrentEmotion('love');
+            setExternalVrmAction({ type: 'love', id: Date.now(), silent: true });
+          } else {
+            setCurrentEmotion('happy');
+          }
+          break;
+        }
         default:
           break;
       }
