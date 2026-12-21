@@ -461,6 +461,7 @@ User says: "${message || (image ? 'Look at what I am showing you / how I look ri
 
 Respond strictly as the character in valid JSON matching the schema.
 Keep 'reply' concise, conversational, expressive, and lively (1 to 2 sentences max) so it sounds ultra natural and snappy when spoken aloud.
+NEVER use any emojis, emoticons, or kaomoji anywhere in 'reply'.
 Use Japanese phrases/catchphrases naturally in 'japanesePhrase'.
 If the user shared a notable fact about their name, job, favorites, interests, mood, or life story, extract it into 'newMemoryFact' as a short 1-sentence statement (e.g. "User likes coffee in the morning" or "User is a programmer"). Otherwise return "".
 `;
@@ -540,17 +541,18 @@ If the user shared a notable fact about their name, job, favorites, interests, m
     const parsed = JSON.parse(response.text || '{}');
     const replyText = parsed.reply || "Ehehe~ I'm so happy to talk with you!";
     const emotion = parsed.emotion || 'happy';
+    const cleanReplyText = String(replyText || '').replace(/[\p{Extended_Pictographic}\u2600-\u27BF♥♡‿✧♪♫★☆｡]/gu, '').replace(/\s+/g, ' ').trim();
 
     // Parallel Synthesize Voice Audio via Gemini 3.8 Flash Lite TTS
     let ttsResult: CachedTtsAudio | null = null;
     try {
-      ttsResult = await synthesizeStudioVoice(ai, replyText, voiceName, emotion);
+      ttsResult = await synthesizeStudioVoice(ai, cleanReplyText, voiceName, emotion);
     } catch {
       ttsResult = null;
     }
 
     res.json({
-      reply: replyText,
+      reply: cleanReplyText,
       emotion,
       action: parsed.action || 'smiles warmly',
       japanesePhrase: parsed.japanesePhrase || 'Daisuki!',
@@ -830,8 +832,8 @@ app.post('/api/vision', async (req, res) => {
     if (!ai || !image) {
       return res.json({
         reply: source === 'screen'
-          ? "I can see your screen clearly now, Senpai! Show me what you're working on! (｡♥‿♥｡)"
-          : "I can see you clearly through my screen now, Senpai! You look amazing today! (｡♥‿♥｡)",
+          ? "I can see your screen clearly now! Show me what you're working on!"
+          : "I can see you clearly through my screen now! You look great today!",
         emotion: 'blush',
         action: source === 'screen' ? 'leans in with wide curious eyes to read your screen' : 'leans closer to inspect the camera',
         japanesePhrase: source === 'screen' ? 'Gamen miteru yo! (画面見てるよ！)' : 'Miteru yo! (見てるよ！)',
@@ -846,7 +848,7 @@ app.post('/api/vision', async (req, res) => {
     const isScreenShare = source === 'screen';
     const isFast = Boolean(fastMode);
     const visionSystemPrompt = isFast
-      ? `You are Kira, a cheeky, observant anime companion floating over the user's Android screen. Look at this phone screenshot and react in ONE short, natural spoken sentence (max 14 words) mentioning something specific you actually see. ${userPrompt ? `User note: "${userPrompt}".` : ''} Return JSON matching the schema.`
+      ? `You are Kira, an observant anime companion floating over the user's Android screen. Look at this phone screenshot and react in ONE short, natural spoken sentence (max 14 words) mentioning something specific you actually see. Never use emojis or kaomoji. ${userPrompt ? `User note: "${userPrompt}".` : ''} Return JSON matching the schema.`
       : isScreenShare
       ? `
 You are an ultra-smart, observant anime waifu companion looking at the user's shared live screen / monitor.
@@ -910,7 +912,8 @@ Respond in JSON matching the schema.
     });
 
     const parsed = JSON.parse(response.text || '{}');
-    const replyText = parsed.reply || (isScreenShare ? "Ooh, I see your screen clearly, Senpai! You're working so hard!" : "Kyaa~ I can see you, Senpai! You look so handsome today!");
+    const rawReplyText = parsed.reply || (isScreenShare ? "Ooh, I see your screen clearly! You're working hard!" : "I can see you clearly today!");
+    const replyText = String(rawReplyText).replace(/[\p{Extended_Pictographic}\u2600-\u27BF♥♡‿✧♪♫★☆｡]/gu, '').replace(/\s+/g, ' ').trim();
     const replyEmotion = parsed.emotion || 'love';
 
     // Synthesize voice audio unless skipped (e.g., native Android TTS speaks immediately)

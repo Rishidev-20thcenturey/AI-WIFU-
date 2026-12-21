@@ -205,13 +205,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {[
-              { key: 'whiteBarrettes', label: '🤍 Crossed Barrettes' },
-              { key: 'catEars', label: '🐱 Cat Ears' },
-              { key: 'ribbon', label: '🎀 Hair Ribbon' },
-              { key: 'hairpin', label: '🌸 Sakura Pin' },
-              { key: 'cyberClips', label: '⚡ Cyber Clips' },
-              { key: 'glasses', label: '👓 Spectacles' },
-              { key: 'choker', label: '🔔 Bell Choker' },
+              { key: 'whiteBarrettes', label: 'Crossed Barrettes' },
+              { key: 'catEars', label: 'Cat Ears' },
+              { key: 'ribbon', label: 'Hair Ribbon' },
+              { key: 'hairpin', label: 'Sakura Pin' },
+              { key: 'cyberClips', label: 'Cyber Clips' },
+              { key: 'glasses', label: 'Spectacles' },
+              { key: 'choker', label: 'Bell Choker' },
             ].map((acc) => {
               const active = customization.accessories[acc.key as keyof CustomizationSettings['accessories']];
               return (

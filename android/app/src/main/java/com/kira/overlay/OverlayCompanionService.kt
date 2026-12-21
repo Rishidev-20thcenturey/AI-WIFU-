@@ -116,8 +116,8 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     private var roamPauseTicks = 0
     private var lastWalkDirSent = 0
     private val randomIdleActions = listOf(
-        "sit", "sit", "stretch", "bounce", "sleepy", "twirl",
-        "wave", "shy", "look", "wink", "pout", "happy", "love", "peek"
+        "shy_hand", "shy_hand", "sit", "sit", "sleepy", "sleepy",
+        "stretch", "shy", "look"
     )
 
     private val roamRunnable = object : Runnable {
@@ -126,7 +126,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                 stepRandomRoam()
             }
             if (isAutoRoamEnabled) {
-                mainHandler.postDelayed(this, 24L)
+                mainHandler.postDelayed(this, 30L)
             }
         }
     }
@@ -489,17 +489,17 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             } else {
                 randomIdleActions[Random.nextInt(randomIdleActions.size)]
             }
-            roamPauseTicks = if (action == "sit" || action == "sleepy") {
-                Random.nextInt(170, 300) // ~4s - 7.2s relaxing sit/nap on top of icons
-            } else {
-                Random.nextInt(105, 220) // ~2.5s - 5.2s cute pause
+            roamPauseTicks = when (action) {
+                "sit", "sleepy" -> Random.nextInt(260, 420) // ~7.8s - 12.6s peaceful sit or dizzy sleepyhead
+                "shy_hand" -> Random.nextInt(420, 520) // ~12.6s - 15.6s full look-down -> front -> shy -> hand sequence
+                else -> Random.nextInt(180, 290) // ~5.4s - 8.7s calm pause
             }
             sendJsCommand("randomAction", action)
             return
         }
 
-        // Smooth natural walking speed (~3.4px per frame * density scale)
-        val stepPx = (2.6f * resources.displayMetrics.density).coerceIn(3.2f, 9.0f)
+        // Slow, gentle natural walking speed
+        val stepPx = (0.85f * resources.displayMetrics.density).coerceIn(1.1f, 3.0f)
         val moveX = (dx / dist) * stepPx
         val moveY = (dy / dist) * stepPx
         anchorX += moveX

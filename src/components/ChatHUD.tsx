@@ -228,9 +228,7 @@ export const ChatHUD: React.FC<ChatHUDProps> = ({
                 exit={{ opacity: 0, y: 4, scale: 0.95 }}
                 className="px-3 py-1 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-md flex items-center gap-1.5 pointer-events-auto"
               >
-                <span className="text-sm">{activeReaction.badgeEmoji}</span>
                 <span className="text-xs font-medium text-slate-700">{activeReaction.badgeLabel}</span>
-                <span className="text-xs text-slate-500">{activeReaction.kaomoji}</span>
               </motion.div>
             )}
           </AnimatePresence>
@@ -304,18 +302,11 @@ export const ChatHUD: React.FC<ChatHUDProps> = ({
             className="px-3.5 py-1.5 rounded-full backdrop-blur-xl bg-black/80 border shadow-2xl flex items-center gap-2 pointer-events-auto"
             style={{ borderColor: `${activeReaction.color}66` }}
           >
-            <span className="text-base animate-bounce">{activeReaction.badgeEmoji}</span>
             <span className="text-xs font-semibold text-white tracking-wide">
               {activeReaction.badgeLabel}
             </span>
-            <span
-              className="text-xs font-mono font-bold px-1.5 py-0.5 rounded-md bg-white/10"
-              style={{ color: activeReaction.color }}
-            >
-              {activeReaction.kaomoji}
-            </span>
             <span className="text-[10px] text-white/40 font-mono">
-              {activeReaction.source === 'user' ? '✨ auto-react' : '💬 companion'}
+              {activeReaction.source === 'user' ? 'auto-react' : 'companion'}
             </span>
           </motion.div>
         )}

@@ -421,7 +421,7 @@ export const CompanionChatBar: React.FC<CompanionChatBarProps> = ({
           className="pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 min-h-[36px] rounded-full bg-white/95 hover:bg-white backdrop-blur-md border border-slate-200/90 shadow-[0_4px_14px_rgba(15,23,42,0.06)] text-xs font-medium text-slate-700 transition-all cursor-pointer active:scale-95"
         >
           <span className="w-4 h-4 rounded-full bg-slate-800 text-white flex items-center justify-center text-[9px] leading-none">
-            {isListening ? '●' : isThinking ? '⋯' : '•‿•'}
+            {isListening ? '●' : isThinking ? '...' : 'K'}
           </span>
           <span>{getMoodStatusLabel()}</span>
           {showPlusMenu ? (
@@ -620,14 +620,14 @@ export const CompanionChatBar: React.FC<CompanionChatBarProps> = ({
               <div className="pt-2 border-t border-white/10 grid grid-cols-4 gap-1.5">
                 {(
                   [
-                    { id: 'shy', label: 'Shy Blush', emoji: '🌸' },
-                    { id: 'embarrassed', label: 'Flustered', emoji: '😳' },
-                    { id: 'love', label: 'Love', emoji: '🤩' },
-                    { id: 'wink', label: 'Wink', emoji: '😉' },
-                    { id: 'angry', label: 'Pout', emoji: '💢' },
-                    { id: 'surprised', label: 'Shock', emoji: '😲' },
-                    { id: 'excited', label: 'Hyped', emoji: '✨' },
-                    { id: 'crying', label: 'Teary', emoji: '💧' },
+                    { id: 'shy', label: 'Shy Blush', emoji: '' },
+                    { id: 'embarrassed', label: 'Flustered', emoji: '' },
+                    { id: 'love', label: 'Love', emoji: '' },
+                    { id: 'wink', label: 'Wink', emoji: '' },
+                    { id: 'angry', label: 'Pout', emoji: '' },
+                    { id: 'surprised', label: 'Shock', emoji: '' },
+                    { id: 'excited', label: 'Hyped', emoji: '' },
+                    { id: 'crying', label: 'Teary', emoji: '' },
                   ] as Array<{ id: FacialActionType; label: string; emoji: string }>
                 ).map((act) => (
                   <button

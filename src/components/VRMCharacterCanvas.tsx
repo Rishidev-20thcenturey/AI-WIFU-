@@ -42,7 +42,7 @@ interface VRMCharacterCanvasProps {
   osStageMode?: boolean;
   osStagePose?: OSStagePose | null;
   overlayWalkDir?: -1 | 0 | 1;
-  overlayPose?: 'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'twirl';
+  overlayPose?: 'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'shy_hand';
 }
 
 type StanceMode = 'idol' | 'shy' | 'playful' | 'curious';
@@ -922,80 +922,68 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
 
       if (type === 'pat') {
         dur = 2.0;
-        text = text || 'Kyaa~ That head pat feels so warm! (｡♥‿♥｡)';
+        text = text || 'That head pat feels so warm!';
         soundType = null; // App.tsx plays 'headpat' inside onHeadPat
         blushBoost = 0.75;
         suppressedEmotionRef.current = 'love';
         onHeadPatRef.current();
-        spawnReactionParticle(x ?? 50, y ?? 30, '💖', '#ec4899');
       } else if (type === 'poke_left' || type === 'poke_right') {
         dur = 1.6;
-        text = text || 'Ehh?! My cheek is soft, isn’t it? (・`ω´・)';
+        text = text || 'My cheek is soft, isn’t it?';
         soundType = null; // App.tsx plays 'poke' inside onCheekPoke
         blushBoost = 0.65;
         suppressedEmotionRef.current = 'pout';
         onCheekPokeRef.current();
-        spawnReactionParticle(x ?? 50, y ?? 45, '✨', '#38bdf8');
       } else if (type === 'knock') {
         dur = 1.8;
-        text = text || '*Knock Knock* "I can see you clearly through the glass!" (*´▽`*)';
+        text = text || 'I can see you clearly through the glass!';
         soundType = 'knock';
         blushBoost = 0.25;
-        spawnReactionParticle(x ?? 50, y ?? 55, '💫', '#a855f7');
       } else if (type === 'shy') {
-        dur = 2.5;
-        text = text || 'M-Mou! Staring so closely makes me blush... (//ω//)';
+        dur = 2.6;
+        text = text || 'Staring so closely makes me blush...';
         soundType = 'blush';
         blushBoost = 0.86;
-        spawnReactionParticle(x ?? 50, y ?? 48, '🌸', '#f43f5e');
       } else if (type === 'wave') {
-        dur = 1.8;
-        text = text || 'Yaho~! Welcome back! (＾▽＾)/';
+        dur = 1.9;
+        text = text || 'Welcome back!';
         soundType = 'giggle';
         blushBoost = 0.25;
-        spawnReactionParticle(x ?? 50, y ?? 40, '👋', '#eab308');
       } else if (type === 'angry') {
         dur = 2.4;
-        text = text || 'M-Mou! Don’t tease me like that, b-baka! 💢 (＞﹏＜)';
+        text = text || 'Don’t tease me like that!';
         soundType = 'pout';
         blushBoost = 0.52;
-        spawnReactionParticle(x ?? 50, y ?? 35, '💢', '#ef4444');
       } else if (type === 'embarrassed') {
         dur = 2.7;
-        text = text || 'Kyaaa! Stop saying things like that! My face is burning! >///<';
+        text = text || 'Stop saying things like that, my face is burning...';
         soundType = 'blush';
         blushBoost = 1.0;
-        spawnReactionParticle(x ?? 50, y ?? 44, '😳', '#fb7185');
       } else if (type === 'love') {
         dur = 2.4;
-        text = text || 'Ehehe~ You make my heart race so fast! (｡♥‿♥｡)';
+        text = text || 'You make my heart race so fast!';
         soundType = 'blush';
         blushBoost = 0.78;
-        spawnReactionParticle(x ?? 50, y ?? 40, '💖', '#ec4899');
       } else if (type === 'wink') {
-        dur = 1.15;
-        text = text || 'Gotcha~! Did that make your heart skip? (≧◡≦) ♡';
+        dur = 1.25;
+        text = text || 'Gotcha! Did that make your heart skip?';
         soundType = 'giggle';
         blushBoost = 0.42;
-        spawnReactionParticle(x ?? 50, y ?? 42, '😉', '#a855f7');
       } else if (type === 'surprised') {
         dur = 1.9;
-        text = text || 'Ehhh?! W-Wait, seriously?! (⊙_⊙)';
+        text = text || 'Wait, seriously?';
         soundType = 'knock';
         blushBoost = 0.30;
-        spawnReactionParticle(x ?? 50, y ?? 38, '❗', '#06b6d4');
       } else if (type === 'excited') {
         dur = 2.1;
-        text = text || 'Kyaa~! That sounds amazing!! (★^O^★)';
+        text = text || 'That sounds amazing!';
         soundType = 'giggle';
         blushBoost = 0.38;
-        spawnReactionParticle(x ?? 50, y ?? 38, '✨', '#eab308');
       } else if (type === 'crying') {
         dur = 2.4;
-        text = text || 'Uuu... don’t make me tear up like that...';
+        text = text || 'Don’t make me tear up like that...';
         soundType = null;
         blushBoost = 0.30;
-        spawnReactionParticle(x ?? 50, y ?? 46, '💧', '#60a5fa');
       }
 
       if (blushBoost > 0) {
@@ -3266,244 +3254,317 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           boneSpeed = 6.8;
         }
       } else if (animStateRef.current.overlayWalkDir && animStateRef.current.overlayWalkDir !== 0) {
-        // Centered walking stride when gliding across the real Android home screen
+        // Slow, graceful stroll across the screen:
+        // Hands clasped behind her back -> look down -> look front -> embarrassed -> shyly show hand
         const walkDir = animStateRef.current.overlayWalkDir;
-        const stepPhase = time * 6.4;
+        const stepPhase = time * 3.0;
         const stride = Math.sin(stepPhase);
-        const bounce = Math.abs(Math.sin(stepPhase)) * 0.028;
+        const bob = Math.abs(Math.sin(stepPhase)) * 0.014;
+        const seqT = time % 16.0;
 
-        body.worldPosY = basePosYRef.current + bounce;
-        osFacingYawOverride = defaultRotationYRef.current + (walkDir > 0 ? 0.52 : -0.52);
-        body.hips.roll = Math.sin(stepPhase) * 0.04;
-        body.hips.yaw = Math.cos(stepPhase) * 0.055;
-        body.spine.roll = -Math.sin(stepPhase) * 0.03;
+        body.worldPosY = basePosYRef.current + bob;
+        osFacingYawOverride = defaultRotationYRef.current + (walkDir > 0 ? 0.34 : -0.34);
+        body.hips.roll = Math.sin(stepPhase) * 0.025;
+        body.hips.yaw = Math.cos(stepPhase) * 0.032;
+        body.spine.roll = -Math.sin(stepPhase) * 0.02;
 
         body.leftLeg = {
-          thighPitch: stride * 0.34,
-          thighYaw: 0.03,
-          thighRoll: 0.02,
-          kneeBend: Math.max(0.06, -stride * 0.44 + 0.14),
-          footPitch: stride * 0.08,
+          thighPitch: stride * 0.22,
+          thighYaw: 0.02,
+          thighRoll: 0.015,
+          kneeBend: Math.max(0.05, -stride * 0.26 + 0.11),
+          footPitch: stride * 0.05,
         };
         body.rightLeg = {
-          thighPitch: -stride * 0.34,
-          thighYaw: -0.03,
-          thighRoll: -0.02,
-          kneeBend: Math.max(0.06, stride * 0.44 + 0.14),
-          footPitch: -stride * 0.08,
+          thighPitch: -stride * 0.22,
+          thighYaw: -0.02,
+          thighRoll: -0.015,
+          kneeBend: Math.max(0.05, stride * 0.26 + 0.11),
+          footPitch: -stride * 0.05,
         };
-        if (!isReacting) {
-          leftArm = {
-            upperDir: [0.24, -0.92, -stride * 0.32],
-            bendDir: [-0.18, 0.08, 0.96],
-            elbowBend: 0.44 + Math.max(0, stride) * 0.2,
-            palmForwardTwist: 0.05,
-            wristCurl: 0.16,
-            wristSweep: 0.02,
-            fingers: 'relaxed',
+
+        // 4-beat story cycle while gently walking
+        if (seqT < 4.0) {
+          // Beat 1: Looking softly down toward the screen floor while strolling
+          body.head.pitch = 0.24 + Math.sin(time * 1.1) * 0.03;
+          body.head.yaw = Math.sin(time * 0.7) * 0.06;
+          body.head.roll = 0.04;
+          body.spine.pitch = 0.05;
+        } else if (seqT < 7.6) {
+          // Beat 2: Gently lifts head to look straight forward at the user
+          body.head.pitch = 0.0;
+          body.head.yaw = walkDir > 0 ? -0.26 : 0.26;
+          body.head.roll = 0.03;
+          body.spine.pitch = 0.0;
+        } else if (seqT < 11.4) {
+          // Beat 3: Notices you watching, turns slightly shy / embarrassed
+          body.head.pitch = 0.10;
+          body.head.yaw = walkDir > 0 ? 0.16 : -0.16;
+          body.head.roll = walkDir > 0 ? -0.13 : 0.13;
+          body.spine.pitch = 0.04;
+          blushAfterglowRef.current = {
+            level: Math.max(blushAfterglowRef.current.level, 0.72),
+            decayAt: now + 1.8,
           };
-          rightArm = {
-            upperDir: [-0.24, -0.92, stride * 0.32],
-            bendDir: [0.18, 0.08, 0.96],
-            elbowBend: 0.44 + Math.max(0, -stride) * 0.2,
-            palmForwardTwist: 0.05,
-            wristCurl: 0.16,
-            wristSweep: 0.02,
-            fingers: 'relaxed',
-          };
+        } else {
+          // Beat 4: Looks forward warmly and shyly shows her hand
+          body.head.pitch = 0.02;
+          body.head.yaw = walkDir > 0 ? -0.22 : 0.22;
+          body.head.roll = 0.09;
+          body.spine.pitch = -0.02;
         }
-        boneSpeed = 7.4;
+
+        if (!isReacting) {
+          // Default hands softly clasped behind her back
+          leftArm = {
+            upperDir: [0.28, -0.84, -0.34],
+            bendDir: [-0.84, -0.16, -0.50],
+            elbowBend: 1.12,
+            palmForwardTwist: -0.28,
+            wristCurl: 0.14,
+            wristSweep: 0.0,
+            fingers: 'relaxed',
+          };
+          if (seqT >= 11.4) {
+            // Shyly lifts right hand forward to show it to the user
+            rightArm = {
+              upperDir: [-0.36, -0.44, 0.56],
+              bendDir: [-0.18, 0.88, 0.42],
+              elbowBend: 1.06,
+              palmForwardTwist: 0.14,
+              wristCurl: -0.04,
+              wristSweep: Math.sin(time * 2.2) * 0.09,
+              fingers: 'open',
+            };
+          } else {
+            rightArm = {
+              upperDir: [-0.28, -0.84, -0.34],
+              bendDir: [0.84, -0.16, -0.50],
+              elbowBend: 1.12,
+              palmForwardTwist: -0.28,
+              wristCurl: 0.14,
+              wristSweep: 0.0,
+              fingers: 'relaxed',
+            };
+          }
+        }
+        boneSpeed = 3.2;
       } else if (animStateRef.current.overlayPose && animStateRef.current.overlayPose !== 'none') {
         const pose = animStateRef.current.overlayPose;
-        if (pose === 'sit') {
-          // Cute seated pose (like sitting right on top of app icons!) with gently swinging legs
-          const legSwingA = Math.sin(time * 2.8) * 0.16;
-          const legSwingB = Math.sin(time * 2.8 + 1.4) * 0.16;
-          body.worldPosY = basePosYRef.current - 0.18 + breathPrimary * 0.008;
-          body.hips.pitch = -0.06;
-          body.spine.pitch = 0.05 + Math.sin(time * 1.4) * 0.025;
-          body.head.roll = Math.sin(time * 1.2) * 0.08;
-          body.head.yaw = Math.sin(time * 0.9) * 0.12;
-          body.head.pitch = 0.04;
+        if (pose === 'shy_hand') {
+          // Standing gentle sequence: hands behind back -> look down -> look front -> embarrassed -> show hand
+          const seqT = time % 15.0;
+          body.worldPosY = basePosYRef.current + breathPrimary * 0.008;
+          if (seqT < 3.6) {
+            body.head.pitch = 0.22;
+            body.head.yaw = Math.sin(time * 0.8) * 0.06;
+            body.head.roll = 0.04;
+            body.spine.pitch = 0.05;
+          } else if (seqT < 7.0) {
+            body.head.pitch = -0.02;
+            body.head.yaw = 0.0;
+            body.head.roll = 0.04;
+            body.spine.pitch = 0.0;
+          } else if (seqT < 10.6) {
+            body.head.pitch = 0.11;
+            body.head.yaw = -0.18;
+            body.head.roll = 0.13;
+            body.spine.pitch = 0.04;
+            blushAfterglowRef.current = {
+              level: Math.max(blushAfterglowRef.current.level, 0.78),
+              decayAt: now + 1.8,
+            };
+          } else {
+            body.head.pitch = 0.02;
+            body.head.yaw = 0.04;
+            body.head.roll = 0.08;
+            body.spine.pitch = -0.02;
+          }
+          if (!isReacting) {
+            leftArm = {
+              upperDir: [0.28, -0.84, -0.34],
+              bendDir: [-0.84, -0.16, -0.50],
+              elbowBend: 1.12,
+              palmForwardTwist: -0.28,
+              wristCurl: 0.14,
+              wristSweep: 0.0,
+              fingers: 'relaxed',
+            };
+            if (seqT >= 10.6) {
+              rightArm = {
+                upperDir: [-0.36, -0.44, 0.56],
+                bendDir: [-0.18, 0.88, 0.42],
+                elbowBend: 1.06,
+                palmForwardTwist: 0.14,
+                wristCurl: -0.04,
+                wristSweep: Math.sin(time * 2.0) * 0.08,
+                fingers: 'open',
+              };
+            } else {
+              rightArm = {
+                upperDir: [-0.28, -0.84, -0.34],
+                bendDir: [0.84, -0.16, -0.50],
+                elbowBend: 1.12,
+                palmForwardTwist: -0.28,
+                wristCurl: 0.14,
+                wristSweep: 0.0,
+                fingers: 'relaxed',
+              };
+            }
+          }
+          boneSpeed = 2.8;
+        } else if (pose === 'sit') {
+          // Calm, cozy seated pose on the screen with slow gentle leg sway
+          const legSwingA = Math.sin(time * 1.35) * 0.09;
+          const legSwingB = Math.sin(time * 1.35 + 1.5) * 0.09;
+          body.worldPosY = basePosYRef.current - 0.16 + breathPrimary * 0.006;
+          body.hips.pitch = -0.05;
+          body.spine.pitch = 0.04 + Math.sin(time * 0.9) * 0.018;
+          body.head.roll = Math.sin(time * 0.75) * 0.06;
+          body.head.yaw = Math.sin(time * 0.55) * 0.09;
+          body.head.pitch = 0.05;
           body.leftLeg = {
-            thighPitch: 1.46,
-            thighYaw: 0.08,
-            thighRoll: 0.05,
-            kneeBend: 1.38 + legSwingA,
-            footPitch: 0.16 + legSwingA * 0.4,
+            thighPitch: 1.44,
+            thighYaw: 0.06,
+            thighRoll: 0.04,
+            kneeBend: 1.36 + legSwingA,
+            footPitch: 0.12 + legSwingA * 0.3,
           };
           body.rightLeg = {
-            thighPitch: 1.36,
-            thighYaw: -0.08,
-            thighRoll: -0.05,
-            kneeBend: 1.28 + legSwingB,
-            footPitch: 0.12 + legSwingB * 0.4,
+            thighPitch: 1.38,
+            thighYaw: -0.06,
+            thighRoll: -0.04,
+            kneeBend: 1.30 + legSwingB,
+            footPitch: 0.10 + legSwingB * 0.3,
           };
           if (!isReacting) {
             leftArm = {
-              upperDir: [0.34, -0.78, 0.42],
-              bendDir: [0.12, 0.35, 0.92],
-              elbowBend: 0.62,
-              palmForwardTwist: -0.25,
-              wristCurl: 0.14,
+              upperDir: [0.30, -0.80, 0.38],
+              bendDir: [0.10, 0.35, 0.92],
+              elbowBend: 0.58,
+              palmForwardTwist: -0.22,
+              wristCurl: 0.12,
               wristSweep: 0.0,
               fingers: 'relaxed',
             };
             rightArm = {
-              upperDir: [-0.34, -0.78, 0.42],
-              bendDir: [-0.12, 0.35, 0.92],
-              elbowBend: 0.62,
-              palmForwardTwist: -0.25,
-              wristCurl: 0.14,
+              upperDir: [-0.30, -0.80, 0.38],
+              bendDir: [-0.10, 0.35, 0.92],
+              elbowBend: 0.58,
+              palmForwardTwist: -0.22,
+              wristCurl: 0.12,
               wristSweep: 0.0,
               fingers: 'relaxed',
             };
           }
-          boneSpeed = 5.4;
+          boneSpeed = 2.6;
         } else if (pose === 'stretch') {
-          // Big refreshing full-body stretch reaching both arms upward overhead!
-          const stretchPulse = Math.sin(time * 2.2);
-          body.worldPosY = basePosYRef.current + Math.max(0, stretchPulse) * 0.025;
-          body.spine.pitch = -0.14 - stretchPulse * 0.04;
-          body.chest.pitch = -0.10;
-          body.head.pitch = -0.12;
-          body.head.roll = Math.sin(time * 1.4) * 0.06;
+          // Slow gentle stretch overhead
+          const stretchPulse = Math.sin(time * 1.1);
+          body.worldPosY = basePosYRef.current + Math.max(0, stretchPulse) * 0.016;
+          body.spine.pitch = -0.10 - stretchPulse * 0.03;
+          body.chest.pitch = -0.07;
+          body.head.pitch = -0.09;
+          body.head.roll = Math.sin(time * 0.7) * 0.05;
           if (!isReacting) {
             leftArm = {
-              upperDir: [0.38, 0.90, 0.14],
-              bendDir: [-0.18, 0.96, 0.12],
-              elbowBend: 0.24 + Math.max(0, -stretchPulse) * 0.14,
-              palmForwardTwist: 0.1,
-              wristCurl: -0.12,
-              wristSweep: 0.05,
+              upperDir: [0.34, 0.84, 0.14],
+              bendDir: [-0.16, 0.95, 0.12],
+              elbowBend: 0.30 + Math.max(0, -stretchPulse) * 0.12,
+              palmForwardTwist: 0.08,
+              wristCurl: -0.10,
+              wristSweep: 0.03,
               fingers: 'open',
             };
             rightArm = {
-              upperDir: [-0.38, 0.90, 0.14],
-              bendDir: [0.18, 0.96, 0.12],
-              elbowBend: 0.24 + Math.max(0, -stretchPulse) * 0.14,
-              palmForwardTwist: 0.1,
-              wristCurl: -0.12,
-              wristSweep: -0.05,
+              upperDir: [-0.34, 0.84, 0.14],
+              bendDir: [0.16, 0.95, 0.12],
+              elbowBend: 0.30 + Math.max(0, -stretchPulse) * 0.12,
+              palmForwardTwist: 0.08,
+              wristCurl: -0.10,
+              wristSweep: -0.03,
               fingers: 'open',
             };
           }
-          boneSpeed = 4.6;
+          boneSpeed = 2.3;
         } else if (pose === 'bounce') {
-          // Playful rhythmic happy hop / jam in place!
-          const beat = time * 6.2;
-          const hop = Math.abs(Math.sin(beat)) * 0.065;
-          const sway = Math.sin(beat * 0.5);
-          body.worldPosY = basePosYRef.current + hop;
-          body.hips.roll = sway * 0.08;
-          body.spine.roll = -sway * 0.06;
-          body.head.roll = sway * 0.12;
-          body.head.pitch = -0.04 + Math.abs(Math.sin(beat)) * 0.05;
-          body.leftLeg = {
-            thighPitch: 0.08,
-            thighYaw: 0.04,
-            thighRoll: 0.03,
-            kneeBend: Math.max(0.05, (1 - Math.abs(Math.sin(beat))) * 0.22),
-            footPitch: 0.05,
-          };
-          body.rightLeg = {
-            thighPitch: 0.08,
-            thighYaw: -0.04,
-            thighRoll: -0.03,
-            kneeBend: Math.max(0.05, (1 - Math.abs(Math.sin(beat))) * 0.22),
-            footPitch: 0.05,
-          };
+          // Slow, calm rhythmic side-to-side sway
+          const beat = time * 2.2;
+          const sway = Math.sin(beat);
+          body.worldPosY = basePosYRef.current + Math.abs(Math.sin(beat)) * 0.018;
+          body.hips.roll = sway * 0.045;
+          body.spine.roll = -sway * 0.035;
+          body.head.roll = sway * 0.07;
+          body.head.pitch = 0.02;
           if (!isReacting) {
             leftArm = {
-              upperDir: [0.64, -0.22 + Math.sin(beat) * 0.28, 0.28],
-              bendDir: [0.15, 0.85, 0.35],
-              elbowBend: 1.05,
-              palmForwardTwist: 0.18,
-              wristCurl: -0.05,
-              wristSweep: sway * 0.18,
-              fingers: 'open',
+              upperDir: [0.28, -0.84, -0.34],
+              bendDir: [-0.84, -0.16, -0.50],
+              elbowBend: 1.12,
+              palmForwardTwist: -0.28,
+              wristCurl: 0.14,
+              wristSweep: 0.0,
+              fingers: 'relaxed',
             };
             rightArm = {
-              upperDir: [-0.64, -0.22 - Math.sin(beat) * 0.28, 0.28],
-              bendDir: [-0.15, 0.85, 0.35],
-              elbowBend: 1.05,
-              palmForwardTwist: 0.18,
-              wristCurl: -0.05,
-              wristSweep: -sway * 0.18,
-              fingers: 'open',
+              upperDir: [-0.28, -0.84, -0.34],
+              bendDir: [0.84, -0.16, -0.50],
+              elbowBend: 1.12,
+              palmForwardTwist: -0.28,
+              wristCurl: 0.14,
+              wristSweep: 0.0,
+              fingers: 'relaxed',
             };
           }
-          boneSpeed = 8.4;
+          boneSpeed = 2.7;
         } else if (pose === 'sleepy') {
-          // Cute drowsy / nodding-off posture with gentle slow breathing
-          const nod = Math.sin(time * 1.3);
-          body.worldPosY = basePosYRef.current - 0.04 + breathPrimary * 0.012;
-          body.spine.pitch = 0.08;
+          // Dizzy, drowsy sleepyhead: slow figure-eight head wobble + nodding off gently
+          const nod = Math.sin(time * 0.72);
+          const sway = Math.sin(time * 0.58);
+          const dizzyRoll = Math.sin(time * 0.96) * 0.21;
+          body.worldPosY = basePosYRef.current - 0.03 + breathPrimary * 0.01;
+          body.hips.roll = sway * 0.04;
+          body.spine.roll = sway * 0.06;
+          body.spine.pitch = 0.09 + nod * 0.04;
           body.chest.pitch = 0.06;
-          body.head.pitch = 0.18 + nod * 0.09;
-          body.head.roll = Math.sin(time * 0.8) * 0.14;
+          body.head.pitch = 0.21 + nod * 0.10;
+          body.head.roll = dizzyRoll;
+          body.head.yaw = Math.sin(time * 0.48) * 0.16;
           body.leftLeg = {
-            thighPitch: 0.08,
+            thighPitch: 0.06,
             thighYaw: 0.02,
             thighRoll: 0.02,
-            kneeBend: 0.14,
-            footPitch: 0.02,
-          };
-          body.rightLeg = {
-            thighPitch: 0.06,
-            thighYaw: -0.02,
-            thighRoll: -0.02,
             kneeBend: 0.12,
             footPitch: 0.02,
           };
+          body.rightLeg = {
+            thighPitch: 0.05,
+            thighYaw: -0.02,
+            thighRoll: -0.02,
+            kneeBend: 0.10,
+            footPitch: 0.02,
+          };
           if (!isReacting) {
             leftArm = {
-              upperDir: [0.22, -0.94, 0.22],
-              bendDir: [-0.08, 0.18, 0.92],
-              elbowBend: 0.38,
+              upperDir: [0.20, -0.95, 0.18],
+              bendDir: [-0.06, 0.18, 0.90],
+              elbowBend: 0.34,
               palmForwardTwist: 0.0,
-              wristCurl: 0.2,
+              wristCurl: 0.18,
               wristSweep: 0.0,
               fingers: 'relaxed',
             };
             rightArm = {
-              upperDir: [-0.22, -0.94, 0.22],
-              bendDir: [0.08, 0.18, 0.92],
-              elbowBend: 0.38,
+              upperDir: [-0.20, -0.95, 0.18],
+              bendDir: [0.06, 0.18, 0.90],
+              elbowBend: 0.34,
               palmForwardTwist: 0.0,
-              wristCurl: 0.2,
+              wristCurl: 0.18,
               wristSweep: 0.0,
               fingers: 'relaxed',
             };
           }
-          boneSpeed = 3.2;
-        } else if (pose === 'twirl') {
-          // Playful gentle spin showing off her outfit!
-          const spin = Math.sin(time * 2.1);
-          osFacingYawOverride = defaultRotationYRef.current + (time * 3.8) % (Math.PI * 2);
-          body.worldPosY = basePosYRef.current + Math.abs(spin) * 0.032;
-          body.head.roll = spin * 0.08;
-          if (!isReacting) {
-            leftArm = {
-              upperDir: [0.78, -0.28, 0.26],
-              bendDir: [0.3, 0.6, 0.6],
-              elbowBend: 0.55,
-              palmForwardTwist: 0.2,
-              wristCurl: -0.08,
-              wristSweep: 0.08,
-              fingers: 'open',
-            };
-            rightArm = {
-              upperDir: [-0.78, -0.28, 0.26],
-              bendDir: [-0.3, 0.6, 0.6],
-              elbowBend: 0.55,
-              palmForwardTwist: 0.2,
-              wristCurl: -0.08,
-              wristSweep: -0.08,
-              fingers: 'open',
-            };
-          }
-          boneSpeed = 7.2;
+          boneSpeed = 2.0;
         }
       }
 

@@ -37,7 +37,7 @@ Allowed emotions: happy, blush, pout, surprised, wink, love, thinking, sleepy, c
     defaultEmotion: 'happy',
     signatureCatchphrase: "Master! I can play music and keep you company all day inside your CODE27 capsule!",
     starterMessages: [
-      "Master! I'm live in your CODE27 capsule! I can play music, dance, or chat with you anytime! (｡♥‿♥｡)",
+      "Master! I'm live in your CODE27 capsule! I can play music, dance, or chat with you anytime!",
       "Tap the glass if you want my attention! Or shall we put on some lo-fi beats to relax?",
       "I'm so happy to be here on your desk! Let's make today super fun, Senpai!",
     ],
@@ -116,7 +116,7 @@ Allowed emotions: happy, blush, pout, surprised, wink, love, thinking, sleepy, c
     defaultEmotion: 'happy',
     signatureCatchphrase: 'Welcome back, Master! Aoi is fully charged and ready to spend time with you!',
     starterMessages: [
-      'Welcome back, Master! How was your day? Tell Aoi everything! (｡♥‿♥｡)',
+      'Welcome back, Master! How was your day? Tell Aoi everything!',
       'Master, you have been working so hard! Shall I cheer you on? Ganbatte!',
       'Did you miss me? Because Aoi missed you by 10,000 gigabytes!',
     ],
@@ -198,7 +198,7 @@ Personality & Behavior:
     defaultEmotion: 'happy',
     signatureCatchphrase: 'Welcome home, Senpai-san. May the sacred winds bring quiet warmth and celestial peace to your heart.',
     starterMessages: [
-      'Welcome home, Senpai-san. Take a slow, peaceful breath... whatever weighed upon your spirit today, let it gently drift away with the shrine breeze. (✿◡‿◡)',
+      'Welcome home, Senpai-san. Take a slow, peaceful breath... whatever weighed upon your spirit today, let it gently drift away with the shrine breeze.',
       'The sacred cherry blossoms are softly glowing in the twilight today. Shall we watch the petals drift together in peace?',
       'You have walked with such quiet strength today. Please, rest your eyes and let my voice bring serenity to your mind.',
     ],

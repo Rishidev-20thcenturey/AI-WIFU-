@@ -336,37 +336,37 @@ export const CompanionMenuDrawer: React.FC<CompanionMenuDrawerProps> = ({
                 {[
                   {
                     text: 'I love you so much!',
-                    label: '💖 Love',
+                    label: 'Love',
                     desc: 'Heart Flutter',
                     grad: 'from-pink-900/40 to-rose-950/60 border-pink-500/40 hover:border-pink-300',
                   },
                   {
                     text: 'You are so cute!',
-                    label: '🌸 Cute',
+                    label: 'Cute',
                     desc: 'Cheek Blush',
                     grad: 'from-fuchsia-900/40 to-purple-950/60 border-fuchsia-500/40 hover:border-fuchsia-300',
                   },
                   {
                     text: 'Baka dummy!',
-                    label: '💢 Baka',
+                    label: 'Baka',
                     desc: 'Tsundere Pout',
                     grad: 'from-rose-900/40 to-red-950/60 border-rose-500/40 hover:border-rose-300',
                   },
                   {
                     text: 'Hello Senpai!',
-                    label: '👋 Wave',
+                    label: 'Wave',
                     desc: 'Greeting',
                     grad: 'from-amber-900/40 to-orange-950/60 border-amber-500/40 hover:border-amber-300',
                   },
                   {
                     text: 'Good girl, headpat!',
-                    label: '✨ Pat',
+                    label: 'Pat',
                     desc: 'Joy Beam',
                     grad: 'from-cyan-900/40 to-blue-950/60 border-cyan-500/40 hover:border-cyan-300',
                   },
                   {
                     text: 'Wait, what?! Wow!',
-                    label: '😲 Wow',
+                    label: 'Wow',
                     desc: 'Surprise',
                     grad: 'from-violet-900/40 to-indigo-950/60 border-purple-500/40 hover:border-purple-300',
                   },

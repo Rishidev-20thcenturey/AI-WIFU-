@@ -99,7 +99,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
           artist: lyriaMode === 'pro' ? 'Lyria 3 Pro' : 'Lyria 3 Clip',
           bpm: 110,
           genre: 'synthwave',
-          coverEmoji: '🎵',
+          coverEmoji: '',
         };
         onSelectTrack(customTrack);
         onTogglePlay(customTrack);
@@ -158,9 +158,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
               }`}
             >
               <Disc3 className="w-8 h-8 sm:w-9 sm:h-9 text-purple-400 opacity-80" />
-              <div className="absolute w-5 h-5 rounded-full bg-pink-500/40 border border-pink-400 flex items-center justify-center text-[10px]">
-                {currentTrack.coverEmoji}
-              </div>
+              <div className="w-2.5 h-2.5 rounded-full bg-pink-400 border border-pink-200 absolute" />
             </div>
           </div>
 
@@ -312,7 +310,6 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-base">{track.coverEmoji}</span>
                     <div className="min-w-0">
                       <div className="text-xs font-semibold truncate flex items-center gap-1.5">
                         {track.title}

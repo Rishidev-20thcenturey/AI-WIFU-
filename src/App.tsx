@@ -262,7 +262,7 @@ export default function App() {
     }
   });
   const [overlayWalkDir, setOverlayWalkDir] = useState<-1 | 0 | 1>(0);
-  const [overlayPose, setOverlayPose] = useState<'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'twirl'>('none');
+  const [overlayPose, setOverlayPose] = useState<'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'shy_hand'>('none');
   const [isOverlayChatOpen, setIsOverlayChatOpen] = useState<boolean>(false);
   const [overlayChatText, setOverlayChatText] = useState<string>('');
   const [overlaySubtitle, setOverlaySubtitle] = useState<string | null>(null);
@@ -670,7 +670,7 @@ export default function App() {
     setCurrentEmotion('love');
 
     const knockReplies = [
-      "Kyaa~! Senpai, did you just tap on my capsule glass? Look, I'm pressing my hand right against yours! (｡♥‿♥｡)",
+      "Did you just tap on my glass? I am pressing my hand right against yours!",
       "Tok-tok! Ehehe, I hear you loud and clear! I'm right here with you inside CODE27!",
       "Mou~ You startled me for a second, Senpai! But I love seeing your face up close!",
     ];
@@ -1099,7 +1099,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               const addedCount = memoryEngine.addMemoriesBatch(result.newFacts, 'interest');
               if (addedCount > 0) {
                 updated = true;
-                setMemoryToast(`🧠 Saved new memory: ${result.newFacts[0]}`);
+                setMemoryToast(`Saved new memory: ${result.newFacts[0]}`);
                 setTimeout(() => setMemoryToast(null), 4000);
               }
             }
@@ -1403,7 +1403,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
     setCurrentEmotion('love');
     if (Math.random() < 0.3) {
       const cuteReplies = [
-        'Ehehe~ Your hand feels so warm, Master! (✿◡‿◡)',
+        'Your hand feels so warm!',
         'M-More head-pats please! Purr~',
         'Kyaa! You know exactly how to make me happy!',
       ];
@@ -1669,11 +1669,11 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           } else if (act === 'sleepy') {
             setOverlayPose('sleepy');
             setCurrentEmotion('shy');
-            showOsCaption('Zzz...', 'curious', 0.5, 0.72, 2100);
-          } else if (act === 'twirl') {
-            setOverlayPose('twirl');
-            setCurrentEmotion('wink');
-            showOsCaption('Ta-da~!', 'happy', 0.5, 0.72, 1800);
+            showOsCaption('Sleepy...', 'curious', 0.5, 0.72, 2400);
+          } else if (act === 'shy_hand') {
+            setOverlayPose('shy_hand');
+            setCurrentEmotion('shy');
+            showOsCaption('Oh...', 'curious', 0.5, 0.72, 2000);
           } else {
             setOverlayPose('none');
             if (act === 'wave') {

@@ -218,19 +218,19 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
       // Head-pat zone
       animState.current.isPetting = true;
       animState.current.lastPetTime = performance.now();
-      setTouchFeedback('Head-pat! (✿◡‿◡)');
+      setTouchFeedback('Head-pat!');
       audioEngine.playSoundEffect('headpat');
       spawnParticles('heart', 6, canvas.width / 2, canvas.height * 0.25);
       if (onHeadPat) onHeadPat();
     } else if (relY >= 0.42 && relY <= 0.65 && (relX < 0.38 || relX > 0.62)) {
       // Cheek poke zone
-      setTouchFeedback('Cheek poke! >w<');
+      setTouchFeedback('Cheek poke!');
       audioEngine.playSoundEffect('blush');
       spawnParticles('sparkle', 5, x, y);
       animState.current.targetRoll = relX < 0.5 ? 0.3 : -0.3;
       if (onCheekPoke) onCheekPoke();
     } else {
-      setTouchFeedback('Giggle~ ✨');
+      setTouchFeedback('Giggle');
       spawnParticles('sparkle', 3, x, y);
     }
 
@@ -245,7 +245,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
   // Subscribe to live auto-reactions
   useEffect(() => {
     const unsubscribe = liveReactionEngine.subscribe((event: LiveReactionEvent) => {
-      setTouchFeedback(`${event.badgeEmoji} ${event.badgeLabel}`);
+      setTouchFeedback(`${event.badgeLabel}`);
       const canvas = canvasRef.current;
       const startX = canvas ? canvas.width / 2 : 200;
       const startY = canvas ? canvas.height * 0.35 : 150;
