@@ -8,6 +8,7 @@ export interface ChatResponsePayload {
   affectionDelta: number;
   newMemoryFact?: string | null;
   audioBase64?: string | null;
+  mimeType?: string | null;
   sampleRate?: number;
   useFallback?: boolean;
 }
@@ -24,98 +25,29 @@ export async function sendChatWithVoice(
   userNickname?: string,
   image?: string | null
 ): Promise<ChatResponsePayload> {
-  // 1. Try server endpoint first (when running on full-stack host or AI Studio)
-  try {
-    const res = await fetch('/api/chat-with-voice', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message,
-        characterId: character.id,
-        systemPrompt: character.systemPrompt,
-        chatHistory: chatHistory.slice(-8),
-        affectionScore,
-        userTone,
-        voiceName: overrideVoice || character.voice.geminiVoice || 'Kore',
-        userMemoryContext,
-        userNickname,
-        image: image || undefined,
-      }),
-    });
+  const res = await fetch('/api/chat-with-voice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message,
+      characterId: character.id,
+      systemPrompt: character.systemPrompt,
+      chatHistory: chatHistory.slice(-8),
+      affectionScore,
+      userTone,
+      voiceName: overrideVoice || character.voice.geminiVoice || 'Kore',
+      userMemoryContext,
+      userNickname,
+      image: image || undefined,
+    }),
+  });
 
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch {
-    // Proceed to client-side direct API fallback
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || `Server responded with status ${res.status}`);
   }
 
-  // 2. Direct Client-side Gemini fallback (works on Netlify / Static hosting with user API Key)
-  const clientApiKey = localStorage.getItem('GEMINI_USER_API_KEY') || '';
-  if (clientApiKey) {
-    try {
-      const prompt = `You are ${character.name}, an interactive anime AI companion.
-Personality: ${character.personality}
-System Prompt: ${character.systemPrompt}
-Current Affection Score: ${affectionScore}/100.
-The user said: "${message}".
-
-Respond with a JSON object in this format:
-{
-  "reply": "your in-character response to the user",
-  "emotion": "happy" | "shy" | "blush" | "smug" | "surprised" | "sad" | "pout" | "wink" | "neutral",
-  "action": "short physical action description",
-  "japanesePhrase": "a short relevant cute japanese phrase with romaji and english",
-  "affectionDelta": 1
-}`;
-
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${clientApiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-            },
-          }),
-        }
-      );
-
-      if (geminiRes.ok) {
-        const geminiData = await geminiRes.json();
-        const textContent = geminiData.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (textContent) {
-          const parsed = JSON.parse(textContent);
-          return {
-            reply: parsed.reply || "Ehehe~ I'm so happy to chat with you!",
-            emotion: parsed.emotion || 'happy',
-            action: parsed.action || 'smiles at you',
-            japanesePhrase: parsed.japanesePhrase || 'Arigatou! (Thank you!)',
-            affectionDelta: parsed.affectionDelta || 1,
-            audioBase64: null,
-            sampleRate: 24000,
-            useFallback: true,
-          };
-        }
-      }
-    } catch (e) {
-      console.warn('Client-side Gemini API call error:', e);
-    }
-  }
-
-  // 3. Graceful offline fallback
-  return {
-    reply: `Ehehe~ I hear you loud and clear, Master! Let's keep chatting!`,
-    emotion: 'happy',
-    action: 'smiles warmly at you',
-    japanesePhrase: 'Daijoubu da yo! (大丈夫だよ！)',
-    affectionDelta: 1,
-    audioBase64: null,
-    sampleRate: 24000,
-    useFallback: true,
-  };
+  return await res.json();
 }
 
 export async function sendChatMessage(
@@ -125,39 +57,10 @@ export async function sendChatMessage(
   affectionScore: number,
   userTone?: string
 ): Promise<ChatResponsePayload> {
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message,
-        characterId: character.id,
-        systemPrompt: character.systemPrompt,
-        chatHistory: chatHistory.slice(-8),
-        affectionScore,
-        userTone,
-      }),
-    });
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || `Server responded with status ${res.status}`);
-    }
-
-    return await res.json();
-  } catch (err) {
-    console.warn('Chat request fallback handled:', err);
-    return {
-      reply: `Ehehe~ I'm right here with you, Master! Let's keep talking!`,
-      emotion: 'happy',
-      action: 'smiles warmly at you',
-      japanesePhrase: 'Daijoubu da yo! (大丈夫だよ！)',
-      affectionDelta: 1,
-    };
-  }
+  return sendChatWithVoice(message, character, chatHistory, affectionScore, userTone);
 }
 
-// Audio Transcription via gemini-3.5-flash
+// Audio Transcription via gemini-3.5-transcribe
 export async function transcribeAudioRecording(
   audioBase64: string,
   mimeType: string = 'audio/webm'
@@ -203,7 +106,7 @@ export async function requestGeminiTTS(
   text: string,
   voiceName: string = 'Kore',
   emotion: EmotionType = 'happy'
-): Promise<{ audioBase64: string | null; sampleRate: number }> {
+): Promise<{ audioBase64: string | null; mimeType: string | null; sampleRate: number }> {
   try {
     const res = await fetch('/api/tts', {
       method: 'POST',
@@ -216,23 +119,26 @@ export async function requestGeminiTTS(
     });
 
     if (!res.ok) {
-      return { audioBase64: null, sampleRate: 24000 };
+      return { audioBase64: null, mimeType: null, sampleRate: 24000 };
     }
 
     const data = await res.json();
     return {
       audioBase64: data.audioBase64 || null,
+      mimeType: data.mimeType || null,
       sampleRate: data.sampleRate || 24000,
     };
   } catch {
-    return { audioBase64: null, sampleRate: 24000 };
+    return { audioBase64: null, mimeType: null, sampleRate: 24000 };
   }
 }
 
 export async function analyzeCameraSnapshot(
   imageBase64: string,
   character: CharacterPreset,
-  voiceName?: string
+  voiceName?: string,
+  source: 'screen' | 'camera' = 'camera',
+  userPrompt?: string
 ): Promise<ChatResponsePayload> {
   try {
     const res = await fetch('/api/vision', {
@@ -243,20 +149,24 @@ export async function analyzeCameraSnapshot(
         characterId: character.id,
         systemPrompt: character.systemPrompt,
         voiceName: voiceName || character.voice.geminiVoice || 'Kore',
+        source,
+        userPrompt,
       }),
     });
 
     if (!res.ok) {
-      throw new Error('Failed to analyze camera vision');
+      throw new Error('Failed to analyze camera/screen vision');
     }
 
     return await res.json();
   } catch (err) {
     console.warn('Vision request fallback handled:', err);
     return {
-      reply: "Kyaa! I saw your cute reaction, Master! You always brighten my day!",
+      reply: source === 'screen'
+        ? "Sugoi! I'm watching your screen with you, Senpai! Keep up the great work!"
+        : "Kyaa! I saw your cute reaction, Master! You always brighten my day!",
       emotion: 'wink',
-      action: 'winks cheerfully at camera',
+      action: source === 'screen' ? 'nods happily at your screen' : 'winks cheerfully at camera',
       japanesePhrase: 'Suteki da yo!',
       affectionDelta: 2,
     };

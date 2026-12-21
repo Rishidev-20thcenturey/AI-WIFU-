@@ -6,6 +6,7 @@ export interface LiveClientConfig {
   systemInstruction?: string;
   onAudioData?: (base64Audio: string) => void;
   onTranscription?: (text: string, isUser: boolean) => void;
+  onTurnComplete?: () => void;
   onViseme?: (viseme: VisemeType, openness: number) => void;
   onInterrupted?: () => void;
   onError?: (err: Error) => void;
@@ -25,6 +26,7 @@ export class GeminiLiveAudioClient {
   private activeSources: AudioBufferSourceNode[] = [];
   private analyser: AnalyserNode | null = null;
   private animFrameId: number | null = null;
+  private connectionTimeoutId: number | null = null;
   private config: LiveClientConfig;
 
   constructor(config: LiveClientConfig = {}) {
@@ -40,12 +42,16 @@ export class GeminiLiveAudioClient {
     this.isConnecting = true;
 
     try {
-      // 1. Setup AudioContexts
-      // Input 16kHz for Live API raw PCM
+      // 1. Setup AudioContexts (explicitly resume for mobile Safari/Chrome & handle native hardware sample rates)
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.inputAudioCtx = new AudioCtx({ sampleRate: 16000 });
-      // Output 24kHz for Model Output playback
       this.outputAudioCtx = new AudioCtx({ sampleRate: 24000 });
+      if (this.inputAudioCtx.state === 'suspended') {
+        await this.inputAudioCtx.resume().catch(() => {});
+      }
+      if (this.outputAudioCtx.state === 'suspended') {
+        await this.outputAudioCtx.resume().catch(() => {});
+      }
 
       this.analyser = this.outputAudioCtx.createAnalyser();
       this.analyser.fftSize = 128;
@@ -69,40 +75,56 @@ export class GeminiLiveAudioClient {
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
 
-      // Safe connection timeout guard (fallback to continuous voice if proxy blocks WS)
-      const timeoutId = setTimeout(() => {
+      // Safe connection timeout guard (wait for server { ready: true })
+      this.connectionTimeoutId = window.setTimeout(() => {
         if (!this.isConnected && this.isConnecting) {
-          console.warn('[LiveClient] Live socket connection timeout - initiating smooth voice fallback');
+          console.warn('[LiveClient] Live socket connection timeout - initiating voice fallback');
           this.cleanup();
-          this.config.onError?.(new Error('Live WebSocket connection timeout'));
+          this.config.onError?.(new Error('Live Voice connection timed out'));
         }
-      }, 4500);
+      }, 7000);
 
       ws.onopen = () => {
-        clearTimeout(timeoutId);
-        this.isConnected = true;
-        this.isConnecting = false;
-        this.nextStartTime = this.outputAudioCtx?.currentTime || 0;
-
-        // Send initial setup config (voice & instructions)
+        // Send initial setup config and wait for { ready: true } from server before streaming audio
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
               type: 'setup',
               voiceName: this.config.voiceName || 'Kore',
-              systemInstruction: this.config.systemInstruction || 'You are an expressive, loving anime companion waifu in a live voice conversation.',
+              systemInstruction:
+                this.config.systemInstruction ||
+                'You are an expressive, loving anime companion waifu in a live voice conversation.',
             })
           );
         }
-
-        this.config.onConnected?.();
-        this.startMicStreaming();
-        this.startVisemeTracking();
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
+          if (msg.ready) {
+            if (this.connectionTimeoutId !== null) {
+              clearTimeout(this.connectionTimeoutId);
+              this.connectionTimeoutId = null;
+            }
+            this.isConnected = true;
+            this.isConnecting = false;
+            this.nextStartTime = this.outputAudioCtx?.currentTime || 0;
+            this.config.onConnected?.();
+            this.startMicStreaming();
+            this.startVisemeTracking();
+            return;
+          }
+          if (msg.error) {
+            if (this.connectionTimeoutId !== null) {
+              clearTimeout(this.connectionTimeoutId);
+              this.connectionTimeoutId = null;
+            }
+            const err = new Error(String(msg.error));
+            this.cleanup();
+            this.config.onError?.(err);
+            return;
+          }
           if (msg.audio) {
             this.config.onAudioData?.(msg.audio);
             this.playAudioChunk(msg.audio);
@@ -116,20 +138,34 @@ export class GeminiLiveAudioClient {
           if (msg.modelTranscription) {
             this.config.onTranscription?.(msg.modelTranscription, false);
           }
+          if (msg.turnComplete) {
+            this.config.onTurnComplete?.();
+          }
         } catch (err) {
           console.warn('[LiveClient] Notice parsing message chunk:', err);
         }
       };
 
-      ws.onerror = (_err) => {
-        clearTimeout(timeoutId);
-        console.warn('[LiveClient] Live audio channel event received, triggering seamless voice fallback');
-        this.config.onError?.(new Error('Live Audio WebSocket stream unavailable in current environment'));
+      ws.onerror = () => {
+        if (this.connectionTimeoutId !== null) {
+          clearTimeout(this.connectionTimeoutId);
+          this.connectionTimeoutId = null;
+        }
+        console.warn('[LiveClient] Live audio channel unavailable, falling back');
+        this.cleanup();
+        this.config.onError?.(new Error('Live Audio WebSocket stream unavailable'));
       };
 
-      ws.onclose = () => {
-        clearTimeout(timeoutId);
+      ws.onclose = (ev) => {
+        if (this.connectionTimeoutId !== null) {
+          clearTimeout(this.connectionTimeoutId);
+          this.connectionTimeoutId = null;
+        }
+        const wasConnecting = this.isConnecting && !this.isConnected;
         this.cleanup();
+        if (wasConnecting) {
+          this.config.onError?.(new Error(ev.reason || 'Live Voice session closed before becoming ready'));
+        }
         this.config.onDisconnected?.();
       };
     } catch (err) {
@@ -147,29 +183,33 @@ export class GeminiLiveAudioClient {
     }
 
     const source = this.inputAudioCtx.createMediaStreamSource(this.micStream);
-    // Buffer size 1024 (64ms at 16kHz) for instant, lag-free live voice streaming
-    this.processor = this.inputAudioCtx.createScriptProcessor(1024, 1, 1);
+    const actualSampleRate = this.inputAudioCtx.sampleRate || 16000;
+    const micOpenedAt = performance.now();
+    // Buffer size 2048 works reliably across mobile and desktop; resampled to exact 16kHz PCM
+    this.processor = this.inputAudioCtx.createScriptProcessor(2048, 1, 1);
 
     this.processor.onaudioprocess = (e) => {
       if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      // Skip initial 220ms mic-open hardware click/pop so Gemini never hears false syllables on connect
+      if (performance.now() - micOpenedAt < 220) return;
       try {
-        const inputData = e.inputBuffer.getChannelData(0);
+        const rawInput = e.inputBuffer.getChannelData(0);
 
-        // Acoustic Echo Gate: If model is currently outputting voice through device speaker,
-        // measure mic energy to ignore speaker bleed while allowing user speech barge-in
-        if (this.activeSources.length > 0) {
-          let sumSquares = 0;
-          for (let i = 0; i < inputData.length; i++) {
-            sumSquares += inputData[i] * inputData[i];
-          }
-          const rms = Math.sqrt(sumSquares / inputData.length);
-          // If sound level is below loud voice barge-in threshold, suppress to prevent self-trigger loop
-          if (rms < 0.045) {
-            return;
-          }
+        // Compute RMS amplitude for echo/silence gating
+        let sumSquares = 0;
+        for (let i = 0; i < rawInput.length; i++) {
+          sumSquares += rawInput[i] * rawInput[i];
+        }
+        const rms = Math.sqrt(sumSquares / rawInput.length);
+
+        // Acoustic Echo Gate while speaker output is playing
+        if (this.activeSources.length > 0 && rms < 0.045) {
+          return;
         }
 
-        const base64PCM = this.floatTo16BitPCMBase64(inputData);
+        // Resample to 16000 Hz if browser ignored sampleRate hint (e.g. Bluetooth / 48kHz mobile device)
+        const pcmInput = actualSampleRate === 16000 ? rawInput : this.resampleTo16kHz(rawInput, actualSampleRate);
+        const base64PCM = this.floatTo16BitPCMBase64(pcmInput);
         if (base64PCM && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ audio: base64PCM }));
         }
@@ -186,12 +226,29 @@ export class GeminiLiveAudioClient {
     muteGain.connect(this.inputAudioCtx.destination);
   }
 
+  private resampleTo16kHz(input: Float32Array, sourceRate: number): Float32Array {
+    if (!Number.isFinite(sourceRate) || sourceRate <= 0 || sourceRate === 16000) {
+      return input;
+    }
+    const ratio = sourceRate / 16000;
+    const outputLength = Math.max(1, Math.floor(input.length / ratio));
+    const output = new Float32Array(outputLength);
+    for (let i = 0; i < outputLength; i++) {
+      const srcIdx = i * ratio;
+      const idx0 = Math.floor(srcIdx);
+      const idx1 = Math.min(input.length - 1, idx0 + 1);
+      const frac = srcIdx - idx0;
+      output[i] = input[idx0] * (1 - frac) + input[idx1] * frac;
+    }
+    return output;
+  }
+
   private floatTo16BitPCMBase64(float32Array: Float32Array): string {
     const buffer = new ArrayBuffer(float32Array.length * 2);
     const view = new DataView(buffer);
     let offset = 0;
     for (let i = 0; i < float32Array.length; i++, offset += 2) {
-      let s = Math.max(-1, Math.min(1, float32Array[i]));
+      const s = Math.max(-1, Math.min(1, float32Array[i]));
       view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true); // Little endian
     }
     const bytes = new Uint8Array(buffer);
@@ -319,6 +376,20 @@ export class GeminiLiveAudioClient {
     this.animFrameId = requestAnimationFrame(update);
   }
 
+  public sendVideoFrame(base64Jpeg: string) {
+    if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      const clean = base64Jpeg.replace(/^data:image\/\w+;base64,/, '');
+      this.ws.send(
+        JSON.stringify({
+          video: clean,
+        })
+      );
+    } catch (e) {
+      console.warn('[LiveClient] Error sending video frame:', e);
+    }
+  }
+
   public disconnect() {
     this.cleanup();
   }
@@ -327,6 +398,11 @@ export class GeminiLiveAudioClient {
     this.isConnected = false;
     this.isConnecting = false;
 
+    if (this.connectionTimeoutId !== null) {
+      clearTimeout(this.connectionTimeoutId);
+      this.connectionTimeoutId = null;
+    }
+
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
@@ -334,6 +410,7 @@ export class GeminiLiveAudioClient {
 
     this.activeSources.forEach((src) => {
       try {
+        src.onended = null;
         src.stop();
         src.disconnect();
       } catch {
@@ -364,6 +441,10 @@ export class GeminiLiveAudioClient {
     }
 
     if (this.ws) {
+      this.ws.onopen = null;
+      this.ws.onmessage = null;
+      this.ws.onerror = null;
+      this.ws.onclose = null;
       if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
         this.ws.close();
       }

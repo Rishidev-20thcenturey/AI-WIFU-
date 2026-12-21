@@ -78,7 +78,64 @@ class AudioEngine {
     }
 
     if (this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume();
+      this.audioCtx.resume().catch(() => {});
+    }
+  }
+
+  // Configure custom dynamic vocal acoustics based on companion archetype
+  public setAcousticProfile(profile?: string) {
+    this.initContext();
+    if (!this.audioCtx || !this.vocalPresenceFilter || !this.airFilter || !this.highPassFilter) return;
+
+    const now = this.audioCtx.currentTime;
+    if (profile === 'angelic_shrine') {
+      // Celestial shrine maiden: Smooth, high-shine air sparkle (9.5kHz), warm serene presence, crystal highs
+      this.highPassFilter.frequency.setTargetAtTime(95, now, 0.05);
+      this.vocalPresenceFilter.frequency.setTargetAtTime(2800, now, 0.05);
+      this.vocalPresenceFilter.Q.setTargetAtTime(0.9, now, 0.05);
+      this.vocalPresenceFilter.gain.setTargetAtTime(1.8, now, 0.05);
+      this.airFilter.frequency.setTargetAtTime(9500, now, 0.05);
+      this.airFilter.gain.setTargetAtTime(3.2, now, 0.05); // Celestial heavenly air shimmer
+    } else if (profile === 'tsundere_cat') {
+      // Tsundere cat: Sharp high presence for lively feisty anime nyas
+      this.highPassFilter.frequency.setTargetAtTime(110, now, 0.05);
+      this.vocalPresenceFilter.frequency.setTargetAtTime(3500, now, 0.05);
+      this.vocalPresenceFilter.Q.setTargetAtTime(1.4, now, 0.05);
+      this.vocalPresenceFilter.gain.setTargetAtTime(3.2, now, 0.05);
+      this.airFilter.frequency.setTargetAtTime(8000, now, 0.05);
+      this.airFilter.gain.setTargetAtTime(1.8, now, 0.05);
+    } else if (profile === 'mature_actress') {
+      // Mature elegant actress: Warm velvet lows, subtle presence, intimate close proximity
+      this.highPassFilter.frequency.setTargetAtTime(75, now, 0.05);
+      this.vocalPresenceFilter.frequency.setTargetAtTime(2200, now, 0.05);
+      this.vocalPresenceFilter.Q.setTargetAtTime(1.0, now, 0.05);
+      this.vocalPresenceFilter.gain.setTargetAtTime(1.5, now, 0.05);
+      this.airFilter.frequency.setTargetAtTime(7500, now, 0.05);
+      this.airFilter.gain.setTargetAtTime(1.0, now, 0.05);
+    } else if (profile === 'cyber_maid') {
+      // Cyber maid: Crisp, energetic, high clarity
+      this.highPassFilter.frequency.setTargetAtTime(90, now, 0.05);
+      this.vocalPresenceFilter.frequency.setTargetAtTime(3300, now, 0.05);
+      this.vocalPresenceFilter.Q.setTargetAtTime(1.2, now, 0.05);
+      this.vocalPresenceFilter.gain.setTargetAtTime(2.8, now, 0.05);
+      this.airFilter.frequency.setTargetAtTime(8500, now, 0.05);
+      this.airFilter.gain.setTargetAtTime(2.0, now, 0.05);
+    } else if (profile === 'sweet_kouhai') {
+      // Sweet kouhai: High-frequency cuteness, bright overtone
+      this.highPassFilter.frequency.setTargetAtTime(120, now, 0.05);
+      this.vocalPresenceFilter.frequency.setTargetAtTime(3800, now, 0.05);
+      this.vocalPresenceFilter.Q.setTargetAtTime(1.3, now, 0.05);
+      this.vocalPresenceFilter.gain.setTargetAtTime(3.0, now, 0.05);
+      this.airFilter.frequency.setTargetAtTime(9000, now, 0.05);
+      this.airFilter.gain.setTargetAtTime(2.2, now, 0.05);
+    } else {
+      // Default Hologram Idol
+      this.highPassFilter.frequency.setTargetAtTime(85, now, 0.05);
+      this.vocalPresenceFilter.frequency.setTargetAtTime(3200, now, 0.05);
+      this.vocalPresenceFilter.Q.setTargetAtTime(1.2, now, 0.05);
+      this.vocalPresenceFilter.gain.setTargetAtTime(2.5, now, 0.05);
+      this.airFilter.frequency.setTargetAtTime(8000, now, 0.05);
+      this.airFilter.gain.setTargetAtTime(1.5, now, 0.05);
     }
   }
 
@@ -261,6 +318,9 @@ class AudioEngine {
       onEnd();
       return;
     }
+    if (this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
 
     const thisSession = ++this.currentSessionId;
 
@@ -347,13 +407,27 @@ class AudioEngine {
 
     const thisSession = ++this.currentSessionId;
 
-    // Clean text of bracket tags, markdown asterisks, kaomojis, and emojis for crystal clear speech
+    // Clean text of bracket tags, markdown asterisks, kaomojis, stammers, elongated cries, and emojis
     const cleanText = text
       .replace(/\[(?:emotion|action|viseme|mood|pose):[^\]]*\]/gi, '')
       .replace(/\[.*?\]/g, '')
       .replace(/\*.*?\*/g, '')
-      .replace(/[\(（][^a-zA-Z0-9\s]{1,}[\)）]/g, '')
-      .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/[\(（][^\w\u3040-\u30ff\u4e00-\u9faf]*[\)）][\/\\]?/g, '')
+      .replace(/[\(（][^a-zA-Z0-9\u3040-\u30ff\u4e00-\u9faf]{2,}.*?[\)）][\/\\]?/g, '')
+      .replace(/[><^][\/\\_-]{2,}[><^]/g, '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/\b([A-Za-z])-\1([a-zA-Z]*)/g, '$1$2')
+      .replace(/\b([A-Za-z])-\1\b/gi, '$1')
+      .replace(/kyaa+/gi, 'Kyah!')
+      .replace(/ehehe+/gi, 'Hehe,')
+      .replace(/ahaha+/gi, 'Haha,')
+      .replace(/mou+/gi, 'Moh,')
+      .replace(/nyan+/gi, 'nyan')
+      .replace(/nyaa+/gi, 'nyah')
+      .replace(/([a-zA-Z])\1{3,}/g, '$1$1')
+      .replace(/~+/g, ',')
+      .replace(/\s+/g, ' ')
       .trim();
 
     if (!cleanText) {
@@ -362,21 +436,28 @@ class AudioEngine {
     }
 
     const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.pitch = pitch;
-    utterance.rate = rate;
+    // Clamp pitch and rate to natural ranges so mobile/Android TTS engines never sound metallic or distorted
+    utterance.pitch = Math.min(1.18, Math.max(0.85, pitch));
+    utterance.rate = Math.min(1.25, Math.max(0.85, rate));
 
-    // Intelligent search for highest-fidelity natural female/Japanese anime voices
+    // Match voice language to spoken text so English dialogue is never read with a mismatched language pack
+    const hasJapaneseChars = /[\u3040-\u30ff\u4e00-\u9faf]/.test(cleanText);
     const voices = window.speechSynthesis.getVoices();
-    const rankedVoice =
-      voices.find((v) => v.name.includes('Google') && v.name.includes('Female')) ||
-      voices.find((v) => v.name.includes('Natural') && v.name.includes('Female')) ||
-      voices.find((v) => v.lang.includes('ja') || v.name.includes('Japan') || v.name.includes('Kyoko') || v.name.includes('Ayumi')) ||
-      voices.find((v) => v.name.includes('Samantha') || v.name.includes('Victoria') || v.name.includes('Karen') || v.name.includes('Zira')) ||
-      voices.find((v) => v.lang.startsWith('en') && (v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('woman'))) ||
-      voices[0];
+    const rankedVoice = hasJapaneseChars
+      ? voices.find((v) => v.lang.toLowerCase().startsWith('ja')) ||
+        voices.find((v) => v.name.includes('Kyoko') || v.name.includes('Ayumi')) ||
+        voices[0]
+      : voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.name.includes('Google') && v.name.includes('Female')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.name.includes('Natural') && v.name.includes('Female')) ||
+        voices.find((v) => v.name.includes('Google US English') || v.name.includes('Google UK English Female')) ||
+        voices.find((v) => v.name.includes('Samantha') || v.name.includes('Victoria') || v.name.includes('Karen') || v.name.includes('Zira')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en') && (v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('woman'))) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en-us') || v.lang.toLowerCase().startsWith('en-gb') || v.lang.toLowerCase().startsWith('en')) ||
+        voices[0];
 
     if (rankedVoice) {
       utterance.voice = rankedVoice;
+      utterance.lang = rankedVoice.lang;
     }
 
     let intervalId: number | null = null;
@@ -457,23 +538,99 @@ class AudioEngine {
     }
   }
 
-  // Convert raw base64 PCM / audio string from Gemini TTS to an AudioBuffer with robust decoding
+  // Parse standard RIFF/WAV header directly when browser decodeAudioData rejects or audioCtx wasn't ready
+  private parseWavPcm(bytes: Uint8Array): AudioBuffer | null {
+    if (!this.audioCtx || bytes.byteLength < 44) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // 'RIFF' and 'WAVE'
+    if (view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) {
+      return null;
+    }
+
+    let offset = 12;
+    let audioFormat = 1;
+    let numChannels = 1;
+    let wavSampleRate = 24000;
+    let bitsPerSample = 16;
+    let dataOffset = -1;
+    let dataSize = 0;
+
+    while (offset + 8 <= bytes.byteLength) {
+      const chunkId = view.getUint32(offset, false);
+      const chunkSize = view.getUint32(offset + 4, true);
+      const payloadStart = offset + 8;
+
+      if (chunkId === 0x666d7420 && chunkSize >= 16 && payloadStart + 16 <= bytes.byteLength) {
+        // 'fmt '
+        audioFormat = view.getUint16(payloadStart, true);
+        numChannels = Math.max(1, view.getUint16(payloadStart + 2, true));
+        wavSampleRate = view.getUint32(payloadStart + 4, true) || 24000;
+        bitsPerSample = view.getUint16(payloadStart + 14, true);
+      } else if (chunkId === 0x64617461) {
+        // 'data'
+        dataOffset = payloadStart;
+        dataSize = Math.min(chunkSize === 0xffffffff ? bytes.byteLength - payloadStart : chunkSize, bytes.byteLength - payloadStart);
+        break;
+      }
+      offset = payloadStart + chunkSize + (chunkSize & 1);
+    }
+
+    if (dataOffset < 0 || dataSize <= 0) return null;
+    // Only parse uncompressed PCM (1) or IEEE float (3); never misinterpret compressed codecs as raw PCM
+    if (audioFormat !== 1 && audioFormat !== 3) return null;
+    if (bitsPerSample !== 16 && bitsPerSample !== 24 && bitsPerSample !== 32) return null;
+
+    const bytesPerSample = bitsPerSample / 8;
+    const frameCount = Math.floor(dataSize / (bytesPerSample * numChannels));
+    if (frameCount <= 0) return null;
+
+    const audioBuffer = this.audioCtx.createBuffer(numChannels, frameCount, wavSampleRate);
+    for (let ch = 0; ch < numChannels; ch++) {
+      const channelData = audioBuffer.getChannelData(ch);
+      for (let i = 0; i < frameCount; i++) {
+        const pos = dataOffset + (i * numChannels + ch) * bytesPerSample;
+        if (bitsPerSample === 16) {
+          channelData[i] = view.getInt16(pos, true) / 32768.0;
+        } else if (bitsPerSample === 24) {
+          let val = bytes[pos] | (bytes[pos + 1] << 8) | (bytes[pos + 2] << 16);
+          if (val & 0x800000) val |= ~0xffffff;
+          channelData[i] = val / 8388608.0;
+        } else if (audioFormat === 3) {
+          channelData[i] = Math.max(-1, Math.min(1, view.getFloat32(pos, true)));
+        } else {
+          channelData[i] = view.getInt32(pos, true) / 2147483648.0;
+        }
+      }
+    }
+    return audioBuffer;
+  }
+
+  // Convert base64 WAV / container / raw PCM audio string from Gemini TTS to an AudioBuffer safely
   public async decodeBase64ToBuffer(
     base64Data: string,
-    sampleRate: number = 24000
+    sampleRate: number = 24000,
+    mimeType?: string | null
   ): Promise<AudioBuffer | null> {
     try {
       this.initContext();
       if (!this.audioCtx) return null;
+      if (this.audioCtx.state === 'suspended') {
+        await this.audioCtx.resume().catch(() => {});
+      }
+
+      const cleanBase64 = base64Data.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+      if (!cleanBase64) return null;
 
       // Check fast cache
-      const cacheKey = base64Data.slice(0, 64) + base64Data.length;
+      const cacheKey = `${mimeType || ''}:${sampleRate}:${cleanBase64.slice(0, 64)}:${cleanBase64.length}`;
       if (this.audioBufferCache.has(cacheKey)) {
         return this.audioBufferCache.get(cacheKey)!;
       }
 
-      const binaryString = atob(base64Data);
+      const binaryString = atob(cleanBase64);
       const len = binaryString.length;
+      if (len < 4) return null;
+
       const bytes = new Uint8Array(len);
       for (let i = 0; i < len; i++) {
         bytes[i] = binaryString.charCodeAt(i);
@@ -481,37 +638,79 @@ class AudioEngine {
 
       let audioBuffer: AudioBuffer | null = null;
 
-      // Check if it is a containerized format (WAV 'RIFF', MP3 'ID3' or MPEG sync)
-      const isWav = len >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
-      const isMp3 = len >= 3 && ((bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0));
+      // Parse sample rate from mimeType if specified (e.g. audio/pcm;rate=24000)
+      let effectiveRate = sampleRate;
+      if (mimeType) {
+        const rateMatch = mimeType.match(/rate=(\d+)/i);
+        if (rateMatch) {
+          const parsed = parseInt(rateMatch[1], 10);
+          if (Number.isFinite(parsed) && parsed >= 8000 && parsed <= 96000) {
+            effectiveRate = parsed;
+          }
+        }
+      }
 
-      if (isWav || isMp3) {
+      // Detect containerized audio signatures so we NEVER feed compressed bytes into raw PCM decoding
+      const isWav = len >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46; // RIFF
+      const isMp3 = len >= 3 && ((bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0));
+      const isOgg = len >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53; // OggS
+      const isFlac = len >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43; // fLaC
+      const isWebm = len >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3; // EBML
+      const isMp4 = len >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70; // ftyp
+      const hasContainerSignature = isWav || isMp3 || isOgg || isFlac || isWebm || isMp4;
+
+      const lowerMime = (mimeType || '').toLowerCase();
+      const isExplicitContainerMime =
+        lowerMime.includes('wav') ||
+        lowerMime.includes('mp3') ||
+        lowerMime.includes('mpeg') ||
+        lowerMime.includes('ogg') ||
+        lowerMime.includes('opus') ||
+        lowerMime.includes('webm') ||
+        lowerMime.includes('mp4') ||
+        lowerMime.includes('aac') ||
+        lowerMime.includes('flac');
+
+      if (hasContainerSignature || isExplicitContainerMime) {
         try {
           const bufferCopy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
           audioBuffer = await this.audioCtx.decodeAudioData(bufferCopy);
         } catch {
-          audioBuffer = null;
+          audioBuffer = isWav ? this.parseWavPcm(bytes) : null;
         }
-      }
-
-      // If not decoded as container or container decode failed, decode as raw 16-bit PCM little-endian
-      if (!audioBuffer) {
+        // IMPORTANT: Do NOT fall through to raw PCM on unrecognized/failed containers — returning null
+        // triggers clean WebSpeech fallback instead of deafening static noise.
+        if (!audioBuffer) {
+          return null;
+        }
+      } else {
+        // Headerless raw 16-bit PCM (e.g. audio/pcm or audio/l16)
         const sampleCount = Math.floor(len / 2);
         if (sampleCount > 0) {
-          const float32 = new Float32Array(sampleCount);
           const dataView = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+
+          // Check waveform smoothness in little-endian vs big-endian to avoid endian-swapped screech
+          const checkSamples = Math.min(sampleCount - 1, 512);
+          let diffLE = 0;
+          let diffBE = 0;
+          for (let i = 0; i < checkSamples; i++) {
+            diffLE += Math.abs(dataView.getInt16(i * 2 + 2, true) - dataView.getInt16(i * 2, true));
+            diffBE += Math.abs(dataView.getInt16(i * 2 + 2, false) - dataView.getInt16(i * 2, false));
+          }
+          const useLittleEndian = diffLE <= diffBE;
+
+          const float32 = new Float32Array(sampleCount);
           for (let i = 0; i < sampleCount; i++) {
-            const int16 = dataView.getInt16(i * 2, true); // Little-endian 16-bit PCM
+            const int16 = dataView.getInt16(i * 2, useLittleEndian);
             float32[i] = int16 / 32768.0;
           }
 
-          audioBuffer = this.audioCtx.createBuffer(1, float32.length, sampleRate);
+          audioBuffer = this.audioCtx.createBuffer(1, float32.length, effectiveRate);
           audioBuffer.getChannelData(0).set(float32);
         }
       }
 
       if (audioBuffer) {
-        // Cache buffer
         if (this.audioBufferCache.size > 30) {
           const firstKey = this.audioBufferCache.keys().next().value;
           if (firstKey) this.audioBufferCache.delete(firstKey);

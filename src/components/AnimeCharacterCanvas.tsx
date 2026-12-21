@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { CharacterPreset, CustomizationSettings, EmotionType, VisemeType } from '../types';
 import { audioEngine } from '../services/audioEngine';
+import { liveReactionEngine, LiveReactionEvent } from '../services/liveReactionEngine';
 import confetti from 'canvas-confetti';
+import code27BedroomImg from '../assets/images/code27_bedroom_bg_1787598651695.jpg';
 
 interface AnimeCharacterCanvasProps {
   character: CharacterPreset;
@@ -17,6 +19,7 @@ interface AnimeCharacterCanvasProps {
   isPlayingMusic?: boolean;
   isDancing?: boolean;
   showFloorProjector?: boolean;
+  isLightStudio?: boolean;
 }
 
 interface Particle {
@@ -48,6 +51,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
   isPlayingMusic = false,
   isDancing = false,
   showFloorProjector = true,
+  isLightStudio = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isInteracting, setIsInteracting] = useState(false);
@@ -60,7 +64,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
   // Load bedroom background image
   useEffect(() => {
     const bgImg = new Image();
-    bgImg.src = '/code27_bedroom_bg.jpg';
+    bgImg.src = code27BedroomImg;
     bgImg.onload = () => {
       bedroomBgRef.current = bgImg;
       setBedroomBgLoaded(true);
@@ -73,7 +77,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
 
   // Load avatar portrait image if available
   useEffect(() => {
-    const src = character.avatarImage || (character.id === 'mai' ? '/mai_fullbody_waifu.jpg' : null);
+    const src = character.avatarImage || null;
     if (src) {
       const img = new Image();
       img.src = src;
@@ -238,6 +242,20 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
     setIsInteracting(false);
   };
 
+  // Subscribe to live auto-reactions
+  useEffect(() => {
+    const unsubscribe = liveReactionEngine.subscribe((event: LiveReactionEvent) => {
+      setTouchFeedback(`${event.badgeEmoji} ${event.badgeLabel}`);
+      const canvas = canvasRef.current;
+      const startX = canvas ? canvas.width / 2 : 200;
+      const startY = canvas ? canvas.height * 0.35 : 150;
+      spawnParticles(event.detectedEmotion === 'love' ? 'heart' : 'sparkle', 6, startX, startY);
+      setTimeout(() => setTouchFeedback(null), 2000);
+    });
+
+    return unsubscribe;
+  }, [spawnParticles]);
+
   // Main Canvas Render Loop (60 FPS)
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -273,9 +291,23 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
       ctx.clearRect(0, 0, width, height);
 
       // =====================================================================
-      // LAYER 0: COZY ANIME BEDROOM / CAPSULE CHAMBER BACKGROUND
+      // LAYER 0: STUDIO DOT MATRIX OR COZY ANIME BEDROOM BACKGROUND
       // =====================================================================
-      if (bedroomBgRef.current && bedroomBgLoaded) {
+      if (isLightStudio) {
+        ctx.fillStyle = '#fbfbfc';
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.36)';
+        const spacing = 28;
+        for (let row = 0; row * (spacing / 2) <= height + spacing; row++) {
+          const y = row * (spacing / 2);
+          const offsetX = row % 2 === 1 ? spacing / 2 : 0;
+          for (let x = offsetX; x <= width + spacing; x += spacing) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else if (bedroomBgRef.current && bedroomBgLoaded) {
         ctx.save();
         // Scale to cover
         const bg = bedroomBgRef.current;
@@ -314,7 +346,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
       // =====================================================================
       // LAYER 0.5: HOLOGRAPHIC FLOOR PROJECTOR DISC
       // =====================================================================
-      if (showFloorProjector) {
+      if (showFloorProjector && !isLightStudio) {
         drawHologramFloorProjector(ctx, width / 2, height * 0.90, width * 0.42, state.time, isPlayingMusic);
       }
 
@@ -393,6 +425,28 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
       const breath = Math.sin(state.time * 2.2) * 4;
       const effectiveEmotion = state.isPetting ? 'love' : emotion;
 
+      // Smoothly animate procedural cheek blush intensity based on sentiment
+      const baseBlushTarget =
+        effectiveEmotion === 'embarrassed'
+          ? 1.0
+          : effectiveEmotion === 'shy' || effectiveEmotion === 'blush'
+          ? 0.86
+          : effectiveEmotion === 'love'
+          ? 0.78
+          : effectiveEmotion === 'angry' || effectiveEmotion === 'pout'
+          ? 0.55
+          : effectiveEmotion === 'happy' ||
+            effectiveEmotion === 'excited' ||
+            effectiveEmotion === 'wink' ||
+            effectiveEmotion === 'smug'
+          ? 0.34
+          : 0.15;
+      const blushPulse =
+        baseBlushTarget > 0.72 ? 1 + Math.sin(state.time * 4.2) * 0.04 : 1;
+      const targetBlush = Math.min(1, Math.max(0, baseBlushTarget * blushPulse));
+      const blushLerp = 1 - Math.exp(-6.5 * dt);
+      state.blushAlpha += (targetBlush - state.blushAlpha) * blushLerp;
+
       // Check if High-Fidelity 2.5D Portrait mode is active for this character
       if (portraitImgRef.current && portraitLoaded) {
         drawLive2DPortrait(
@@ -411,9 +465,11 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
           dt
         );
       } else {
-        // Draw Procedural Character Hierarchy
+        // Draw Procedural Character Hierarchy (scaled cleanly to mobile, tablet & desktop viewports)
+        const procScale = Math.max(0.62, Math.min(width / 420, height / 620, 1.45));
         ctx.save();
         ctx.translate(cx, cy);
+        ctx.scale(procScale, procScale);
 
         // ==========================================
         // LAYER 1: BACK HAIR / TWINTAILS
@@ -447,7 +503,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
         // LAYER 5: FACIAL FEATURES (Eyes, Blush, Eyebrows, Mouth)
         // ==========================================
         // Blush
-        drawBlush(ctx, effectiveEmotion, state.headYaw);
+        drawBlush(ctx, effectiveEmotion, state.headYaw, state.blushAlpha);
 
         // Eyes
         drawEyes(
@@ -574,7 +630,7 @@ export const AnimeCharacterCanvas: React.FC<AnimeCharacterCanvasProps> = ({
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
-        className="w-full h-full max-w-2xl max-h-[850px] cursor-grab active:cursor-grabbing transition-transform duration-200"
+        className="w-full h-full cursor-grab active:cursor-grabbing transition-transform duration-200"
       />
 
       {/* Touch Interaction Feedback Toast */}
@@ -972,52 +1028,77 @@ function drawCatEars(
   ctx.restore();
 }
 
-function drawBlush(ctx: CanvasRenderingContext2D, emotion: EmotionType, yaw: number) {
-  const intensity =
-    emotion === 'blush' || emotion === 'love'
-      ? 0.8
-      : emotion === 'happy' || emotion === 'wink'
-      ? 0.45
-      : emotion === 'pout'
-      ? 0.6
-      : 0.25;
+function drawBlush(
+  ctx: CanvasRenderingContext2D,
+  emotion: EmotionType,
+  yaw: number,
+  blushAlpha: number
+) {
+  const intensity = Math.max(0, Math.min(1, blushAlpha));
+  if (intensity <= 0.01) return;
 
+  const isDeepFlush = emotion === 'shy' || emotion === 'embarrassed' || intensity > 0.62;
   ctx.save();
-  // Left Cheek
   const leftX = -46 + yaw * 12;
   const rightX = 46 + yaw * 12;
   const cheekY = 32;
 
-  // Radial Soft Glow
-  const glowL = ctx.createRadialGradient(leftX, cheekY, 2, leftX, cheekY, 24);
-  glowL.addColorStop(0, `rgba(244, 63, 94, ${intensity})`);
-  glowL.addColorStop(1, 'rgba(244, 63, 94, 0)');
-  ctx.fillStyle = glowL;
-  ctx.beginPath();
-  ctx.arc(leftX, cheekY, 24, 0, Math.PI * 2);
-  ctx.fill();
+  // Wide elliptical anime radial deep-red cheek bloom
+  for (const cx of [leftX, rightX]) {
+    ctx.save();
+    ctx.translate(cx, cheekY);
+    ctx.scale(1.25, 0.74);
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 25);
+    if (isDeepFlush) {
+      glow.addColorStop(0, `rgba(225, 29, 72, ${intensity * 0.82})`);
+      glow.addColorStop(0.42, `rgba(244, 63, 94, ${intensity * 0.56})`);
+      glow.addColorStop(0.76, `rgba(251, 113, 133, ${intensity * 0.22})`);
+      glow.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    } else {
+      glow.addColorStop(0, `rgba(244, 63, 94, ${intensity * 0.72})`);
+      glow.addColorStop(0.55, `rgba(251, 113, 133, ${intensity * 0.34})`);
+      glow.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    }
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
-  const glowR = ctx.createRadialGradient(rightX, cheekY, 2, rightX, cheekY, 24);
-  glowR.addColorStop(0, `rgba(244, 63, 94, ${intensity})`);
-  glowR.addColorStop(1, 'rgba(244, 63, 94, 0)');
-  ctx.fillStyle = glowR;
-  ctx.beginPath();
-  ctx.arc(rightX, cheekY, 24, 0, Math.PI * 2);
-  ctx.fill();
+  // Faint nose-bridge flush when deeply shy or embarrassed
+  if (intensity > 0.68) {
+    const bridgeAlpha = ((intensity - 0.68) / 0.32) * 0.36;
+    const bridgeX = yaw * 12;
+    ctx.save();
+    ctx.translate(bridgeX, cheekY - 2);
+    ctx.scale(1.6, 0.48);
+    const bridgeGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+    bridgeGrad.addColorStop(0, `rgba(225, 29, 72, ${bridgeAlpha})`);
+    bridgeGrad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    ctx.fillStyle = bridgeGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
-  // Anime diagonal hash lines
-  if (intensity > 0.4) {
-    ctx.strokeStyle = `rgba(225, 29, 72, ${intensity * 0.8})`;
+  // Smoothly fading anime diagonal hatch strokes (///)
+  const lineFade = Math.max(0, (intensity - 0.38) / 0.62);
+  if (lineFade > 0.02) {
+    ctx.strokeStyle = `rgba(190, 18, 60, ${lineFade * 0.76})`;
     ctx.lineWidth = 1.8;
-    for (let i = -1; i <= 1; i++) {
+    ctx.lineCap = 'round';
+    for (let i = -1.5; i <= 1.5; i += 1) {
+      const dx = i * 5.2;
       ctx.beginPath();
-      ctx.moveTo(leftX + i * 5 - 4, cheekY - 4);
-      ctx.lineTo(leftX + i * 5 + 4, cheekY + 6);
+      ctx.moveTo(leftX + dx - 3.5, cheekY - 4.5);
+      ctx.lineTo(leftX + dx + 3.5, cheekY + 5.5);
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(rightX + i * 5 - 4, cheekY - 4);
-      ctx.lineTo(rightX + i * 5 + 4, cheekY + 6);
+      ctx.moveTo(rightX + dx - 3.5, cheekY - 4.5);
+      ctx.lineTo(rightX + dx + 3.5, cheekY + 5.5);
       ctx.stroke();
     }
   }
@@ -1133,11 +1214,11 @@ function drawSingleEye(
     ctx.restore();
   }
 
-  // Starry-Eyes for Happy
-  if (emotion === 'happy' && Math.sin(time * 5) > 0.5) {
+  // Starry-Eyes for Happy / Excited / Shy sparkle
+  if ((emotion === 'happy' || emotion === 'excited') && Math.sin(time * 5) > 0.2) {
     ctx.fillStyle = '#fef08a';
     ctx.beginPath();
-    ctx.arc(gx, gy + 5, 3, 0, Math.PI * 2);
+    ctx.arc(gx, gy + 5, emotion === 'excited' ? 4 : 3, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1188,13 +1269,17 @@ function drawEyebrows(
   let browY = -18;
   let slant = 0;
 
-  if (emotion === 'pout') {
-    slant = 0.25; // Angry/determined slant
+  if (emotion === 'angry' || emotion === 'pout') {
+    slant = 0.35; // Angry/determined slant
     browY += 4;
-  } else if (emotion === 'surprised' || emotion === 'happy') {
+  } else if (emotion === 'surprised' || emotion === 'happy' || emotion === 'excited') {
     browY -= 5; // Raised high
-  } else if (emotion === 'blush') {
-    slant = -0.15; // Shy droop
+  } else if (emotion === 'embarrassed' || emotion === 'blush' || emotion === 'shy') {
+    slant = -0.22; // Shy droop
+    browY += 2;
+  } else if (emotion === 'smug' || emotion === 'wink') {
+    slant = 0.14;
+    browY -= 2;
   }
 
   // Left Brow
@@ -1241,7 +1326,7 @@ function drawMouth(
   const mouthY = 62;
   ctx.translate(0, mouthY);
 
-  if (emotion === 'pout') {
+  if (emotion === 'angry' || emotion === 'pout') {
     // Cute Cat Mouth '3' / Pout Wave
     ctx.strokeStyle = '#9f1239';
     ctx.lineWidth = 2.6;
@@ -1251,6 +1336,20 @@ function drawMouth(
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(6, -2, 7, Math.PI * 0.1, Math.PI);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if ((emotion === 'embarrassed' || emotion === 'shy') && !isTalking && openness < 0.1) {
+    // Shy squiggly wavy mouth ~
+    ctx.strokeStyle = '#9f1239';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-10, 0);
+    ctx.quadraticCurveTo(-5, 4, 0, 0);
+    ctx.quadraticCurveTo(5, -4, 10, 0);
     ctx.stroke();
     ctx.restore();
     return;
@@ -1697,7 +1796,7 @@ function drawLive2DPortrait(
   drawPortraitTalkingMouth(ctx, drawW, drawH, viseme, visemeOpenness, emotion, isTalking, state.time);
 
   // 4. Dynamic Emotional Overlays (Blush, Sweatdrop, Tears, Pouts)
-  drawPortraitEmotionOverlays(ctx, drawW, drawH, emotion, state.time, state.headYaw);
+  drawPortraitEmotionOverlays(ctx, drawW, drawH, emotion, state.time, state.headYaw, state.blushAlpha);
 
   ctx.restore();
 }
@@ -1953,44 +2052,74 @@ function drawPortraitEmotionOverlays(
   h: number,
   emotion: EmotionType,
   time: number,
-  yaw: number
+  yaw: number,
+  blushAlpha: number
 ) {
-  const leftCheekX = -w * 0.18;
-  const rightCheekX = w * 0.18;
+  const leftCheekX = -w * 0.18 + yaw * (w * 0.015);
+  const rightCheekX = w * 0.18 + yaw * (w * 0.015);
   const cheekY = -h * 0.04;
 
-  // Rosy Cheek Blushing
-  if (emotion === 'blush' || emotion === 'love' || emotion === 'happy') {
-    const alpha = emotion === 'love' ? 0.65 : emotion === 'blush' ? 0.5 : 0.25;
-
+  // Procedurally animated deep-red cheek blushing (smooth opacity fade for shy/embarrassed/all sentiments)
+  const alpha = Math.max(0, Math.min(1, blushAlpha));
+  const isDeepCrimson = emotion === 'shy' || emotion === 'embarrassed' || alpha > 0.62;
+  if (alpha > 0.03) {
+    const blushRadius = w * 0.088;
     [leftCheekX, rightCheekX].forEach((cx) => {
       ctx.save();
       ctx.translate(cx, cheekY);
+      ctx.scale(1.22, 0.74);
 
-      // Soft Radial Blush Gradient
-      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, w * 0.075);
-      grad.addColorStop(0, `rgba(251, 113, 133, ${alpha})`);
-      grad.addColorStop(0.6, `rgba(244, 63, 94, ${alpha * 0.4})`);
-      grad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+      // Soft Radial Deep-Red / Rosy Blush Gradient
+      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, blushRadius);
+      if (isDeepCrimson) {
+        grad.addColorStop(0, `rgba(225, 29, 72, ${alpha * 0.72})`);
+        grad.addColorStop(0.45, `rgba(244, 63, 94, ${alpha * 0.46})`);
+        grad.addColorStop(0.78, `rgba(251, 113, 133, ${alpha * 0.18})`);
+        grad.addColorStop(1, 'rgba(225, 29, 72, 0)');
+      } else {
+        grad.addColorStop(0, `rgba(251, 113, 133, ${alpha * 0.62})`);
+        grad.addColorStop(0.6, `rgba(244, 63, 94, ${alpha * 0.28})`);
+        grad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+      }
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(0, 0, w * 0.075, 0, Math.PI * 2);
+      ctx.arc(0, 0, blushRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Anime Blush Hatch Marks (///)
-      ctx.strokeStyle = `rgba(225, 29, 72, ${alpha * 0.8})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-6, -3);
-      ctx.lineTo(-2, 5);
-      ctx.moveTo(-1, -4);
-      ctx.lineTo(3, 4);
-      ctx.moveTo(4, -3);
-      ctx.lineTo(8, 5);
-      ctx.stroke();
+      // Anime Blush Hatch Marks (///) smoothly fading in for stronger flushes
+      const hatchFade = Math.max(0, (alpha - 0.36) / 0.64);
+      if (hatchFade > 0.02) {
+        ctx.strokeStyle = `rgba(190, 18, 60, ${hatchFade * 0.78})`;
+        ctx.lineWidth = 1.7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-7, -3);
+        ctx.lineTo(-3, 5);
+        ctx.moveTo(-1, -4);
+        ctx.lineTo(3, 4);
+        ctx.moveTo(5, -3);
+        ctx.lineTo(9, 5);
+        ctx.stroke();
+      }
 
       ctx.restore();
     });
+
+    // Subtle nose-bridge crimson flush when shy or embarrassed
+    if (alpha > 0.68) {
+      const bridgeFade = ((alpha - 0.68) / 0.32) * 0.28;
+      ctx.save();
+      ctx.translate(yaw * (w * 0.015), cheekY - h * 0.008);
+      ctx.scale(1.65, 0.42);
+      const bridgeGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, w * 0.08);
+      bridgeGrad.addColorStop(0, `rgba(225, 29, 72, ${bridgeFade})`);
+      bridgeGrad.addColorStop(1, 'rgba(225, 29, 72, 0)');
+      ctx.fillStyle = bridgeGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, w * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // Tsundere Pout Puff

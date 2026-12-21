@@ -8,12 +8,16 @@ import {
   BackgroundScene,
   VoiceSettings,
   UserMemoryProfile,
+  OSStageMode,
+  OSStagePose,
+  OSComicCaption,
 } from './types';
 import { CHARACTER_PRESETS } from './data/characters';
 import { BACKGROUND_SCENES } from './data/sceneries';
 import { audioEngine } from './services/audioEngine';
 import { musicEngine, PRESET_TRACKS, MusicTrack } from './services/musicEngine';
 import { memoryEngine } from './services/memoryEngine';
+import { liveReactionEngine, FacialActionType } from './services/liveReactionEngine';
 import {
   sendChatWithVoice,
   requestGeminiTTS,
@@ -37,7 +41,8 @@ import { LiveVisionPiP } from './components/LiveVisionPiP';
 import { AffectionModal } from './components/AffectionModal';
 import { MemoryCoreModal } from './components/MemoryCoreModal';
 import { SnapshotModal } from './components/SnapshotModal';
-import { Sparkles, Music, Box, Waves, Phone, PhoneCall, Eye, EyeOff, Maximize2, Minimize2, Brain } from 'lucide-react';
+import { LivingOSStage } from './components/LivingOSStage';
+import { Sparkles, Music, Box, Waves, Phone, PhoneCall, PhoneOff, Eye, EyeOff, Maximize2, Minimize2, Brain, X } from 'lucide-react';
 
 interface SpeechRecognitionEvent {
   resultIndex: number;
@@ -69,6 +74,11 @@ declare global {
   interface Window {
     SpeechRecognition?: new () => SpeechRecognitionInstance;
     webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    onAndroidScreenCapture?: (base64Jpeg: string) => void;
+    KiraAndroid?: {
+      requestSeeScreen?: () => void;
+      hideOverlay?: () => void;
+    };
   }
 }
 
@@ -109,7 +119,7 @@ export default function App() {
 
   // 3. 3D VRM & 2.5D Engine State
   const [renderEngine, setRenderEngine] = useState<'3d-vrm' | '2d-live2d'>('3d-vrm');
-  const [customVrmUrl, setCustomVrmUrl] = useState<string | null>(null);
+  const [customVrmUrl, setCustomVrmUrl] = useState<string | null>('/avatar_c.vrm');
 
   // 4. Music Player & Rhythm State
   const [isPlayingMusic, setIsPlayingMusic] = useState<boolean>(false);
@@ -208,9 +218,21 @@ export default function App() {
     isThinkingRef.current = isThinking;
   }, [isThinking]);
 
-  // Media recorder for gemini-3.5-flash Audio Transcription
+  // Media recorder for gemini-3.5-transcribe Audio Transcription
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const lastPatTimeRef = useRef<number>(0);
+  const lastPokeTimeRef = useRef<number>(0);
+  const selectedCharacterRef = useRef(selectedCharacter);
+  const voiceSettingsRef = useRef(voiceSettings);
+  const chatHistoryRef = useRef(chatHistory);
+  const affectionScoreRef = useRef(affectionScore);
+  const headPatCountRef = useRef(headPatCount);
+  selectedCharacterRef.current = selectedCharacter;
+  voiceSettingsRef.current = voiceSettings;
+  chatHistoryRef.current = chatHistory;
+  affectionScoreRef.current = affectionScore;
+  headPatCountRef.current = headPatCount;
 
   // 8. Modals & View Mode State
   const [isMenuDrawerOpen, setIsMenuDrawerOpen] = useState(false);
@@ -223,9 +245,103 @@ export default function App() {
   const [isMemoryCoreOpen, setIsMemoryCoreOpen] = useState(false);
   const [memoryProfile, setMemoryProfile] = useState<UserMemoryProfile>(() => memoryEngine.getProfile());
   const [memoryToast, setMemoryToast] = useState<string | null>(null);
+  const [liveCallNotice, setLiveCallNotice] = useState<string | null>(null);
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
+  const [sessionSnapshots, setSessionSnapshots] = useState<string[]>([]);
   const [isPlainMode, setIsPlainMode] = useState<boolean>(false);
+  const [isNativeOverlay] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('overlay') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [stageMode, setStageMode] = useState<OSStageMode>(() => {
+    try {
+      const saved = localStorage.getItem('KIRA_STAGE_MODE');
+      if (saved === 'studio' || saved === 'os') return saved;
+    } catch {}
+    return 'os';
+  });
+  const [isOsChatOpen, setIsOsChatOpen] = useState<boolean>(false);
+  const [osStagePose, setOsStagePose] = useState<OSStagePose>({
+    mode: 'perched',
+    anchorX: 0.42,
+    anchorY: 0.59,
+    targetX: 0.5,
+    targetY: 0.4,
+    facingYaw: 0.16,
+    scale: 0.98,
+  });
+  const [osExternalCaption, setOsExternalCaption] = useState<OSComicCaption | null>(null);
+  const osCaptionTimerRef = useRef<number | null>(null);
   const [liveCallDuration, setLiveCallDuration] = useState<number>(0);
+  const [externalVrmAction, setExternalVrmAction] = useState<{
+    type: FacialActionType;
+    id: number;
+    silent?: boolean;
+  } | null>(null);
+  const rollingSpeechBufferRef = useRef<{ userText: string; userTime: number; companionText: string; companionTime: number }>({
+    userText: '',
+    userTime: 0,
+    companionText: '',
+    companionTime: 0,
+  });
+  const lastVoiceReactionRef = useRef<{ action: string; time: number }>({ action: '', time: 0 });
+
+  const triggerVoiceFacialReaction = useCallback(
+    (
+      chunk: string,
+      source: 'user' | 'companion',
+      opts?: { silent?: boolean; forcedEmotion?: EmotionType }
+    ): EmotionType | null => {
+      const clean = chunk.trim();
+      if (!clean) return null;
+      const now = Date.now();
+      const buf = rollingSpeechBufferRef.current;
+
+      // Append to rolling ~4.5s speech buffer so fragmented voice streams catch multi-word phrases (e.g., "so embarrassing", "cheeks red")
+      let combined = clean;
+      if (source === 'user') {
+        if (now - buf.userTime < 4500 && buf.userText) {
+          combined = buf.userText.endsWith(clean) ? buf.userText : `${buf.userText} ${clean}`.slice(-180);
+        }
+        buf.userText = combined;
+        buf.userTime = now;
+      } else {
+        if (now - buf.companionTime < 4500 && buf.companionText) {
+          combined = buf.companionText.endsWith(clean) ? buf.companionText : `${buf.companionText} ${clean}`.slice(-180);
+        }
+        buf.companionText = combined;
+        buf.companionTime = now;
+      }
+
+      // First try exact current chunk, then fall back to rolling multi-word window
+      const rx =
+        liveReactionEngine.analyzeSpokenWords(clean, source, opts?.forcedEmotion) ||
+        (combined !== clean ? liveReactionEngine.analyzeSpokenWords(combined, source, opts?.forcedEmotion) : null);
+
+      if (rx) {
+        setCurrentEmotion(rx.detectedEmotion);
+        if (rx.physicalAction) {
+          const isSameAction = lastVoiceReactionRef.current.action === rx.physicalAction;
+          if (!isSameAction || now - lastVoiceReactionRef.current.time > 900) {
+            lastVoiceReactionRef.current = { action: rx.physicalAction, time: now };
+            setExternalVrmAction({
+              type: rx.physicalAction,
+              id: now + Math.floor(Math.random() * 100),
+              silent: opts?.silent,
+            });
+          }
+        }
+        return rx.detectedEmotion;
+      }
+      return null;
+    },
+    []
+  );
+  const [externalCameraResetId, setExternalCameraResetId] = useState<number>(0);
+  const [cameraFraming, setCameraFraming] = useState<'full' | 'portrait'>('full');
 
   // Live Voice Call session duration tracker
   useEffect(() => {
@@ -282,10 +398,11 @@ export default function App() {
       char: CharacterPreset,
       emotion: EmotionType,
       preloadedAudioBase64?: string | null,
-      sampleRate: number = 24000
+      sampleRate: number = 24000,
+      preloadedMimeType?: string | null
     ) => {
       // If a Live Voice Call is currently active, it delivers real-time voice streaming; skip standalone TTS
-      if (isLiveVoiceCallActive) return;
+      if (isLiveVoiceCallActiveRef.current) return;
 
       const currentPlaybackId = ++playbackIdRef.current;
       isCompanionSpeakingRef.current = true;
@@ -317,9 +434,14 @@ export default function App() {
       setIsTalking(true);
 
       let isDone = false;
+      let watchdogTimer: number | null = null;
       const onPlaybackDone = () => {
         if (isDone) return;
         isDone = true;
+        if (watchdogTimer !== null) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
         if (playbackIdRef.current === currentPlaybackId) {
           setIsTalking(false);
           setViseme('rest');
@@ -333,7 +455,8 @@ export default function App() {
 
       // Failsafe watchdog timer: ensure speech lock is released even if browser audio stalls
       const estimatedDurationMs = Math.max(3000, Math.min(15000, (text.length / 12) * 1000 + 2000));
-      setTimeout(() => {
+      watchdogTimer = window.setTimeout(() => {
+        watchdogTimer = null;
         if (playbackIdRef.current === currentPlaybackId && isCompanionSpeakingRef.current) {
           onPlaybackDone();
         }
@@ -342,7 +465,11 @@ export default function App() {
       // 1. If preloaded audio was provided, decode & play directly
       if (preloadedAudioBase64) {
         try {
-          const audioBuffer = await audioEngine.decodeBase64ToBuffer(preloadedAudioBase64, sampleRate);
+          const audioBuffer = await audioEngine.decodeBase64ToBuffer(
+            preloadedAudioBase64,
+            sampleRate,
+            preloadedMimeType
+          );
           if (playbackIdRef.current !== currentPlaybackId) {
             isProcessingMessageRef.current = false;
             return; // Discard superseded playback
@@ -367,7 +494,7 @@ export default function App() {
       // 2. Standalone Gemini Flash TTS (only if not already attempted and returned null by backend)
       if (preloadedAudioBase64 === undefined) {
         try {
-          const { audioBase64, sampleRate: ttsSampleRate } = await requestGeminiTTS(
+          const { audioBase64, mimeType, sampleRate: ttsSampleRate } = await requestGeminiTTS(
             text,
             voiceSettings.geminiVoice || char.voice.geminiVoice,
             emotion
@@ -379,7 +506,11 @@ export default function App() {
           }
 
           if (audioBase64) {
-            const audioBuffer = await audioEngine.decodeBase64ToBuffer(audioBase64, ttsSampleRate);
+            const audioBuffer = await audioEngine.decodeBase64ToBuffer(
+              audioBase64,
+              ttsSampleRate,
+              mimeType
+            );
             if (playbackIdRef.current !== currentPlaybackId) {
               isProcessingMessageRef.current = false;
               return;
@@ -482,6 +613,7 @@ export default function App() {
   // When switching character, load defaults cleanly without intrusive auto-greeting speech
   const handleSelectCharacter = (char: CharacterPreset) => {
     audioEngine.stopPlayback();
+    audioEngine.setAcousticProfile(char.voice.acousticTone);
     setIsTalking(false);
     setViseme('rest');
     setSelectedCharacter(char);
@@ -562,6 +694,11 @@ export default function App() {
         timestamp: Date.now(),
       };
 
+      // Trigger instant real-time auto-reaction to user's input words
+      if (cleanText) {
+        triggerVoiceFacialReaction(cleanText, 'user', { silent: true });
+      }
+
       setChatHistory((prev) => [...prev, userMsg]);
 
       try {
@@ -607,6 +744,7 @@ export default function App() {
 
         setChatHistory((prev) => [...prev, waifuMsg]);
         setCurrentEmotion(response.emotion);
+        triggerVoiceFacialReaction(response.reply, 'companion', { silent: true, forcedEmotion: response.emotion });
         setAffectionScore((prev) => Math.min(100, prev + (response.affectionDelta || 2)));
         setIsThinking(false);
         isThinkingRef.current = false;
@@ -617,7 +755,8 @@ export default function App() {
           selectedCharacter,
           response.emotion,
           response.audioBase64,
-          response.sampleRate
+          response.sampleRate,
+          response.mimeType
         );
       } catch (err) {
         clearTimeout(thinkingWatchdog);
@@ -645,10 +784,10 @@ export default function App() {
     handleSendMessageRef.current = handleSendMessage;
   }, [handleSendMessage]);
 
-  // Gemini Live API Client (gemini-3.1-flash-live-preview) Connection Loop with Long-term Neural Memory
+  // Gemini Live API Client (gemini-3.8-live) Connection Loop with Long-term Neural Memory
   useEffect(() => {
     if (isLiveVoiceCallActive) {
-      // Abort any speech recognition instance
+      setLiveCallNotice(null);
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -656,40 +795,70 @@ export default function App() {
       }
       audioEngine.stopPlayback();
 
+      const activeChar = selectedCharacterRef.current;
+      const activeVoice = voiceSettingsRef.current;
+
       // 1. Pre-Call Neural Memory Injection: compute compact recap, affection bond, and permanent facts
-      const recentExchanges = chatHistory
+      const recentExchanges = chatHistoryRef.current
         .slice(-3)
-        .map((m) => `${m.sender === 'user' ? 'User' : selectedCharacter.name}: ${m.text}`)
+        .map((m) => `${m.sender === 'user' ? 'User' : activeChar.name}: ${m.text}`)
         .join(' | ');
 
+      const scoreNow = affectionScoreRef.current;
       const affectionBondName =
-        affectionScore >= 100
+        scoreNow >= 100
           ? 'Eternal Bond (Lv 5)'
-          : affectionScore >= 75
+          : scoreNow >= 75
           ? 'Devoted Soulmate (Lv 4)'
-          : affectionScore >= 50
+          : scoreNow >= 50
           ? 'Sweetheart (Lv 3)'
-          : affectionScore >= 25
+          : scoreNow >= 25
           ? 'Close Friend (Lv 2)'
           : 'New Acquaintance (Lv 1)';
 
       const memoryContext = memoryEngine.generateMemoryPromptContext({
         affectionLevelName: affectionBondName,
-        affectionScore,
-        headPatCount,
+        affectionScore: scoreNow,
+        headPatCount: headPatCountRef.current,
         recentRecap: recentExchanges || undefined,
       });
 
       const currentProfile = memoryEngine.getProfile();
-      const liveSystemInstruction = `You are ${selectedCharacter.name}, a loving, expressive anime companion waifu with personality "${selectedCharacter.personality}". Keep your spoken responses concise, conversational, lively, and warm (1 to 2 sentences max) so it sounds ultra-snappy.
+      const liveSystemInstruction = `You are ${activeChar.name}, a loving, expressive anime companion waifu with personality "${activeChar.personality}". Keep your spoken responses concise, conversational, lively, and warm (1 to 2 sentences max) so it sounds ultra-snappy. React naturally to romantic, embarrassing, teasing, or surprising moments (e.g., shyly stammering, blushing, pouting playfully, or gasping with excitement).
+LANGUAGE RULE: Always listen to the user in English and ALWAYS speak strictly in clear, natural English (only occasional cute short anime words like "Senpai" or "Ehehe" inside English sentences are fine — never speak Spanish or other languages unless explicitly asked).
 ${memoryContext}
 Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember all their facts forever even across new calls!`.trim();
 
       // Track the full conversation dialogue during this live voice call for post-call memory consolidation
       const sessionCallTurns: Array<{ sender: 'user' | 'waifu'; text: string }> = [];
+      let activeTurnSender: 'user' | 'waifu' | null = null;
+      let activeTurnId: string | null = null;
+      let activeTurnText = '';
+      let currentTurnMatchedEmotion: EmotionType | null = null;
+      let isEffectCancelled = false;
+
+      const handleLiveFallbackOrError = (err: Error) => {
+        if (isEffectCancelled) return;
+        const msg = err?.message || 'Live call connection unavailable';
+        const isMicDenied = /notallowed|permission|denied|notfound|requested device not found/i.test(msg);
+        setIsLiveVoiceCallActive(false);
+        setIsListening(false);
+        setIsTalking(false);
+
+        if (isMicDenied) {
+          setIsContinuousListen(false);
+          setLiveCallNotice('Microphone access unavailable — type a message or allow mic permissions.');
+        } else {
+          setIsContinuousListen(true);
+          setLiveCallNotice('Live voice stream unavailable — switched to hands-free speech mode.');
+        }
+        window.setTimeout(() => {
+          setLiveCallNotice((curr) => (curr ? null : curr));
+        }, 4200);
+      };
 
       const client = new GeminiLiveAudioClient({
-        voiceName: voiceSettings.geminiVoice || selectedCharacter.voice.geminiVoice || 'Kore',
+        voiceName: activeVoice.geminiVoice || activeChar.voice.geminiVoice || 'Kore',
         systemInstruction: liveSystemInstruction,
         onViseme: (v, openness) => {
           setViseme(v);
@@ -697,16 +866,43 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           setIsTalking(openness > 0.1);
         },
         onTranscription: async (t, isUser) => {
+          const sender: 'user' | 'waifu' = isUser ? 'user' : 'waifu';
+          if (activeTurnSender !== sender || !activeTurnId) {
+            activeTurnSender = sender;
+            activeTurnId = `${sender}-live-${Date.now()}`;
+            activeTurnText = t;
+            if (isUser) currentTurnMatchedEmotion = null;
+          } else {
+            const sep = activeTurnText.endsWith(' ') || t.startsWith(' ') || /^[,.\?!']/.test(t) ? '' : ' ';
+            activeTurnText = `${activeTurnText}${sep}${t}`;
+          }
+
           if (isUser) {
-            setInterimTranscript(t);
-            sessionCallTurns.push({ sender: 'user', text: t });
-            setChatHistory((prev) => [
-              ...prev,
-              { id: `user-live-${Date.now()}`, sender: 'user', text: t, timestamp: Date.now() },
-            ]);
-            // Real-time automatic memory learning from live voice conversation
-            if (t.trim().length > 5) {
-              extractMemoryFact(t).then((fact) => {
+            setInterimTranscript(activeTurnText);
+            const existingTurn = sessionCallTurns[sessionCallTurns.length - 1];
+            if (existingTurn && existingTurn.sender === 'user') {
+              existingTurn.text = activeTurnText;
+            } else {
+              sessionCallTurns.push({ sender: 'user', text: activeTurnText });
+            }
+
+            const turnMsgId = activeTurnId;
+            const turnTextSnapshot = activeTurnText;
+            setChatHistory((prev) => {
+              const idx = prev.findIndex((m) => m.id === turnMsgId);
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = { ...copy[idx], text: turnTextSnapshot };
+                return copy;
+              }
+              return [...prev, { id: turnMsgId, sender: 'user', text: turnTextSnapshot, timestamp: Date.now() }];
+            });
+
+            const matchedUserEm = triggerVoiceFacialReaction(turnTextSnapshot, 'user', { silent: true });
+            if (matchedUserEm) currentTurnMatchedEmotion = matchedUserEm;
+
+            if (turnTextSnapshot.trim().length > 10) {
+              extractMemoryFact(turnTextSnapshot).then((fact) => {
                 if (fact) {
                   const added = memoryEngine.addMemory(fact, 'interest');
                   if (added) {
@@ -718,36 +914,57 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               });
             }
           } else {
-            sessionCallTurns.push({ sender: 'waifu', text: t });
-            setChatHistory((prev) => [
-              ...prev,
-              { id: `waifu-live-${Date.now()}`, sender: 'waifu', text: t, timestamp: Date.now(), emotion: 'happy' },
-            ]);
-            setCurrentEmotion('happy');
-            setAffectionScore((prev) => Math.min(100, prev + 1));
-            memoryEngine.incrementConversation();
-            setMemoryProfile(memoryEngine.getProfile());
+            setInterimTranscript('');
+            const existingTurn = sessionCallTurns[sessionCallTurns.length - 1];
+            if (existingTurn && existingTurn.sender === 'waifu') {
+              existingTurn.text = activeTurnText;
+            } else {
+              sessionCallTurns.push({ sender: 'waifu', text: activeTurnText });
+              setAffectionScore((prev) => Math.min(100, prev + 1));
+              memoryEngine.incrementConversation();
+              setMemoryProfile(memoryEngine.getProfile());
+            }
+
+            const turnMsgId = activeTurnId;
+            const turnTextSnapshot = activeTurnText;
+            // Only switch emotion when companion words match a real expression cue (never overwrite user-triggered blush/embarrassed on opening filler words)
+            const matchedCompanionEm = triggerVoiceFacialReaction(turnTextSnapshot, 'companion', { silent: true });
+            if (matchedCompanionEm) currentTurnMatchedEmotion = matchedCompanionEm;
+            const msgEmotion: EmotionType = currentTurnMatchedEmotion || 'happy';
+
+            setChatHistory((prev) => {
+              const idx = prev.findIndex((m) => m.id === turnMsgId);
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = { ...copy[idx], text: turnTextSnapshot, emotion: msgEmotion };
+                return copy;
+              }
+              return [
+                ...prev,
+                { id: turnMsgId, sender: 'waifu', text: turnTextSnapshot, timestamp: Date.now(), emotion: msgEmotion },
+              ];
+            });
           }
+        },
+        onTurnComplete: () => {
+          activeTurnSender = null;
+          activeTurnId = null;
+          activeTurnText = '';
+          currentTurnMatchedEmotion = null;
+          setInterimTranscript('');
+          setCurrentEmotion((prev) => (prev === 'wink' ? 'happy' : prev));
         },
         onInterrupted: () => {
           setIsTalking(false);
           setViseme('rest');
         },
         onConnected: () => {
-          setIsListening(true);
-        },
-        onError: (_err) => {
-          // Graceful fallback to continuous hands-free voice loop if WebSocket is restricted in preview iframe
-          setIsLiveVoiceCallActive(false);
-          setIsContinuousListen(true);
-          if (recognitionRef.current) {
-            try {
-              recognitionRef.current.start();
-            } catch {
-              // ignore
-            }
+          if (!isEffectCancelled) {
+            setIsListening(true);
+            setLiveCallNotice(null);
           }
         },
+        onError: handleLiveFallbackOrError,
         onDisconnected: () => {
           setIsListening(false);
           setIsTalking(false);
@@ -755,14 +972,11 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
       });
 
       liveClientRef.current = client;
-      client.connect().catch((_err) => {
-        // Fallback gracefully
-        setIsLiveVoiceCallActive(false);
-        setIsContinuousListen(true);
-      });
+      client.connect().catch(handleLiveFallbackOrError);
 
       // 2. Post-Call Memory Consolidation (Executes when Live Voice Call concludes)
       return () => {
+        isEffectCancelled = true;
         client.disconnect();
         liveClientRef.current = null;
 
@@ -815,7 +1029,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
       }
     }
 
-    // 2. Fallback: MediaRecorder with gemini-3.5-flash transcription
+    // 2. Fallback: MediaRecorder with gemini-3.5-transcribe transcription
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioChunksRef.current = [];
@@ -962,6 +1176,9 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
 
         lastProcessedSpeechRef.current = { text: trimmedFinal, time: now };
 
+        // Instant auto-reaction trigger as soon as user finishes speaking
+        triggerVoiceFacialReaction(trimmedFinal, 'user', { silent: true });
+
         // Abort recognition immediately so no microphone audio leaks while model is thinking/speaking
         try {
           recognition.abort();
@@ -972,6 +1189,9 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         setInterimTranscript('');
       } else {
         setInterimTranscript(interim);
+        if (interim && interim.trim().length > 2) {
+          triggerVoiceFacialReaction(interim.trim(), 'user', { silent: true });
+        }
       }
     };
 
@@ -1061,8 +1281,12 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
     });
   };
 
-  // Touch Interactions
-  const handleHeadPat = () => {
+  // Touch Interactions (stable useCallback + short debounce prevents rapid SFX/TTS collisions)
+  const handleHeadPat = useCallback(() => {
+    const now = Date.now();
+    if (now - lastPatTimeRef.current < 220) return;
+    lastPatTimeRef.current = now;
+
     setHeadPatCount((prev) => prev + 1);
     setAffectionScore((prev) => Math.min(100, prev + 1));
     audioEngine.playSoundEffect('headpat');
@@ -1086,11 +1310,15 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           timestamp: Date.now(),
         },
       ]);
-      speakWaifuReply(reply, selectedCharacter, 'love');
+      speakWaifuReply(reply, selectedCharacterRef.current, 'love');
     }
-  };
+  }, [speakWaifuReply]);
 
-  const handleCheekPoke = () => {
+  const handleCheekPoke = useCallback(() => {
+    const now = Date.now();
+    if (now - lastPokeTimeRef.current < 220) return;
+    lastPokeTimeRef.current = now;
+
     setAffectionScore((prev) => Math.min(100, prev + 1));
     audioEngine.playSoundEffect('poke');
     setCurrentEmotion('pout');
@@ -1112,44 +1340,126 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           timestamp: Date.now(),
         },
       ]);
-      speakWaifuReply(reply, selectedCharacter, 'pout');
+      speakWaifuReply(reply, selectedCharacterRef.current, 'pout');
     }
-  };
+  }, [speakWaifuReply]);
 
-  // Webcam Vision Analysis
-  const handleAnalyzeVisionFrame = async (base64Image: string) => {
-    setIsThinking(true);
-    try {
-      const visionResult = await analyzeCameraSnapshot(
-        base64Image,
-        selectedCharacter,
-        voiceSettings.geminiVoice
-      );
-      const waifuMsg: ChatMessage = {
-        id: `vision-${Date.now()}`,
-        sender: 'waifu',
-        text: visionResult.reply,
-        emotion: visionResult.emotion,
-        action: visionResult.action,
-        japanesePhrase: visionResult.japanesePhrase,
-        timestamp: Date.now(),
-      };
-      setChatHistory((prev) => [...prev, waifuMsg]);
-      setCurrentEmotion(visionResult.emotion);
-      setAffectionScore((prev) => Math.min(100, prev + visionResult.affectionDelta));
-      setIsThinking(false);
-      speakWaifuReply(
-        visionResult.reply,
-        selectedCharacter,
-        visionResult.emotion,
-        visionResult.audioBase64,
-        visionResult.sampleRate
-      );
-    } catch (err) {
-      console.error('Vision analysis error:', err);
-      setIsThinking(false);
+  // Vision & Screen Analysis
+  const handleAnalyzeVisionFrame = useCallback(
+    async (
+      base64Image: string,
+      source: 'screen' | 'camera' = 'camera',
+      userPrompt?: string
+    ) => {
+      setIsThinking(true);
+      try {
+        const activeChar = selectedCharacterRef.current;
+        const activeVoice = voiceSettingsRef.current;
+        const visionResult = await analyzeCameraSnapshot(
+          base64Image,
+          activeChar,
+          activeVoice.geminiVoice,
+          source,
+          userPrompt
+        );
+        const waifuMsg: ChatMessage = {
+          id: `vision-${Date.now()}`,
+          sender: 'waifu',
+          text: visionResult.reply,
+          emotion: visionResult.emotion,
+          action: visionResult.action,
+          japanesePhrase: visionResult.japanesePhrase,
+          timestamp: Date.now(),
+        };
+        setChatHistory((prev) => [...prev, waifuMsg]);
+        setCurrentEmotion(visionResult.emotion);
+        setAffectionScore((prev) => Math.min(100, prev + visionResult.affectionDelta));
+        setIsThinking(false);
+        speakWaifuReply(
+          visionResult.reply,
+          activeChar,
+          visionResult.emotion,
+          visionResult.audioBase64,
+          visionResult.sampleRate,
+          visionResult.mimeType
+        );
+      } catch (err) {
+        console.error('Vision analysis error:', err);
+        setIsThinking(false);
+      }
+    },
+    [speakWaifuReply]
+  );
+
+  const handleAskKiraAboutScreen = useCallback(
+    async (userPrompt: string = 'Look at my screen! What do you think?', screenBase64?: string) => {
+      const frame = screenBase64 || latestVisionFrameRef.current;
+      if (frame) {
+        await handleAnalyzeVisionFrame(frame, 'screen', userPrompt);
+      } else {
+        handleSendMessageRef.current(userPrompt);
+      }
+    },
+    [handleAnalyzeVisionFrame]
+  );
+
+  const showOsCaption = useCallback(
+    (text: string, tone: OSComicCaption['tone'] = 'happy', x = 0.5, y = 0.34, durationMs = 2800) => {
+      if (osCaptionTimerRef.current) window.clearTimeout(osCaptionTimerRef.current);
+      setOsExternalCaption({ id: Date.now(), text, tone, x, y });
+      osCaptionTimerRef.current = window.setTimeout(() => {
+        setOsExternalCaption(null);
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (osCaptionTimerRef.current) window.clearTimeout(osCaptionTimerRef.current);
+    };
+  }, []);
+
+  const handleToggleStageMode = useCallback((mode: OSStageMode) => {
+    setStageMode(mode);
+    if (mode === 'os') {
+      setIsOsChatOpen(false);
     }
-  };
+    try {
+      localStorage.setItem('KIRA_STAGE_MODE', mode);
+    } catch {}
+  }, []);
+
+  const handleOsEmotionReaction = useCallback(
+    (emotion: EmotionType, vrmAction?: string) => {
+      setCurrentEmotion(emotion);
+      if (vrmAction) {
+        setExternalVrmAction({
+          type: vrmAction as FacialActionType,
+          id: Date.now(),
+          silent: true,
+        });
+      }
+    },
+    []
+  );
+
+  const handleOsQuickSpeak = useCallback(
+    (text: string, emotion: EmotionType) => {
+      setCurrentEmotion(emotion);
+      if (isTalkingRef.current || isThinkingRef.current) return;
+      speakWaifuReply(text, selectedCharacterRef.current, emotion);
+    },
+    [speakWaifuReply]
+  );
+
+  const handleReactToAnimeFrame = useCallback(
+    async (base64Jpeg: string, promptHint: string) => {
+      showOsCaption('Whoa, look!', 'happy', 0.5, 0.36, 2200);
+      await handleAnalyzeVisionFrame(base64Jpeg, 'screen', promptHint);
+    },
+    [handleAnalyzeVisionFrame, showOsCaption]
+  );
 
   // Take Snapshot / Polaroid
   const handleTakeSnapshot = () => {
@@ -1160,17 +1470,45 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
     audioEngine.playSoundEffect('camera');
     const dataUrl = canvas.toDataURL('image/png');
     setSnapshotUrl(dataUrl);
+    setSessionSnapshots((prev) => [dataUrl, ...prev].slice(0, 12));
   };
 
+  useEffect(() => {
+    if (!isNativeOverlay) return;
+    document.documentElement.classList.add('android-overlay-transparent');
+    window.onAndroidScreenCapture = (base64Jpeg: string) => {
+      if (!base64Jpeg) return;
+      showOsCaption('What is this?!', 'alert', 0.5, 0.72, 2600);
+      handleAnalyzeVisionFrame(
+        base64Jpeg,
+        'screen',
+        'Look at my real Android phone screen behind you! React playfully in 1 short sentence like a cheeky living companion.'
+      );
+    };
+    return () => {
+      document.documentElement.classList.remove('android-overlay-transparent');
+      delete window.onAndroidScreenCapture;
+    };
+  }, [isNativeOverlay, handleAnalyzeVisionFrame, showOsCaption]);
+
   const lastMessage = chatHistory[chatHistory.length - 1] || null;
+  const isOsMode = !isNativeOverlay && stageMode === 'os';
+  const isLightStudio = isNativeOverlay || isOsMode || !!selectedBackground.isLight;
+  const isDotMatrix = !isNativeOverlay && !isOsMode && selectedBackground.pattern === 'dot-matrix';
 
   return (
     <div
       id="live-waifu-app"
-      className={`relative w-screen h-screen overflow-hidden select-none bg-gradient-to-br ${selectedBackground.bgGradient} text-[#e5e5e5] font-sans`}
+      className={`relative w-full h-[100dvh] min-h-0 overflow-hidden select-none font-sans ${
+        isNativeOverlay
+          ? 'bg-transparent text-slate-800'
+          : isDotMatrix
+          ? 'studio-dot-grid text-slate-800'
+          : `bg-gradient-to-br ${selectedBackground.bgGradient} ${isLightStudio ? 'text-slate-800' : 'text-[#e5e5e5]'}`
+      }`}
     >
-      {/* Dynamic Background Image / Aesthetic Poster */}
-      {selectedBackground.imageUrl ? (
+      {/* Studio Background Layers (hidden in Living OS mode so ice-blue wallpaper shines) */}
+      {!isOsMode && selectedBackground.imageUrl ? (
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
           <img
             src={selectedBackground.imageUrl}
@@ -1184,57 +1522,122 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         </div>
       ) : null}
 
-      {/* Cyber Grid & Holographic Scanlines Overlay (Subtle in Room Mode) */}
-      <div className={`absolute inset-0 pointer-events-none cyber-grid-bg ${selectedBackground.imageUrl ? 'opacity-10' : 'opacity-30'} z-0`} />
-      <div className={`absolute inset-0 pointer-events-none holo-scanlines ${selectedBackground.imageUrl ? 'opacity-10' : 'opacity-25'} z-10`} />
+      {/* Cyber Grid, Scanlines & Neon Glows (Dark/Cyber modes only — kept clean in Light Studio & OS modes) */}
+      {!isLightStudio && !isOsMode && (
+        <>
+          <div className={`absolute inset-0 pointer-events-none cyber-grid-bg ${selectedBackground.imageUrl ? 'opacity-10' : 'opacity-30'} z-0`} />
+          <div className={`absolute inset-0 pointer-events-none holo-scanlines ${selectedBackground.imageUrl ? 'opacity-10' : 'opacity-25'} z-10`} />
+          <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-cyan-600/10 rounded-full blur-3xl pointer-events-none z-0" />
+          <div className="absolute bottom-1/4 left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-pink-600/10 rounded-full blur-3xl pointer-events-none z-0" />
+        </>
+      )}
 
-      {/* Cyber Ambient Radial Glows */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-cyan-600/10 rounded-full blur-3xl pointer-events-none z-0" />
-      <div className="absolute bottom-1/4 left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-pink-600/10 rounded-full blur-3xl pointer-events-none z-0" />
+      {/* Dynamic Ambient Particle Overlay (Studio mode only) */}
+      {!isOsMode && selectedBackground.ambientParticles !== 'none' && (
+        <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
+          {selectedBackground.ambientParticles === 'sakura' && (
+            <div className="w-full h-full opacity-25 bg-[radial-gradient(#ec4899_1.5px,transparent_1.5px)] [background-size:28px_28px] animate-pulse" />
+          )}
+          {selectedBackground.ambientParticles === 'sparkles' && (
+            <div className="w-full h-full opacity-25 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:36px_36px]" />
+          )}
+          {selectedBackground.ambientParticles === 'hearts' && (
+            <div className="w-full h-full opacity-20 bg-[radial-gradient(#f43f5e_1.5px,transparent_1.5px)] [background-size:32px_32px] animate-pulse" />
+          )}
+        </div>
+      )}
 
-      {/* Dynamic Ambient Particle Overlay */}
-      <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
-        {selectedBackground.ambientParticles === 'sakura' && (
-          <div className="w-full h-full opacity-25 bg-[radial-gradient(#ec4899_1.5px,transparent_1.5px)] [background-size:28px_28px] animate-pulse" />
-        )}
-        {selectedBackground.ambientParticles === 'sparkles' && (
-          <div className="w-full h-full opacity-25 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:36px_36px]" />
-        )}
-        {selectedBackground.ambientParticles === 'hearts' && (
-          <div className="w-full h-full opacity-20 bg-[radial-gradient(#f43f5e_1.5px,transparent_1.5px)] [background-size:32px_32px] animate-pulse" />
-        )}
-      </div>
+      {/* Living Mobile OS Screen Stage (Default) */}
+      {isOsMode && (
+        <LivingOSStage
+          characterName={selectedCharacter.name}
+          onPoseChange={setOsStagePose}
+          onEmotionReaction={handleOsEmotionReaction}
+          onQuickSpeak={handleOsQuickSpeak}
+          onOpenVision={() => setIsVisionOpen(true)}
+          onOpenMusic={() => setIsMusicPlayerOpen(true)}
+          onOpenMenu={() => setIsMenuDrawerOpen(true)}
+          onSwitchToStudio={() => handleToggleStageMode('studio')}
+          onToggleChat={() => setIsOsChatOpen((prev) => !prev)}
+          isChatOpen={isOsChatOpen}
+          onTakeSnapshot={handleTakeSnapshot}
+          sessionSnapshots={sessionSnapshots}
+          onReactToAnimeFrame={handleReactToAnimeFrame}
+          isAnimeReacting={isThinking}
+          externalCaption={osExternalCaption}
+        />
+      )}
 
-      {/* Unified 2099 Header Bar */}
-      <CompanionHeader
-        selectedCharacter={selectedCharacter}
-        allCharacters={CHARACTER_PRESETS}
-        onSelectCharacter={handleSelectCharacter}
-        affectionLevel={affectionLevel}
-        affectionScore={affectionScore}
-        onOpenAffection={() => setIsAffectionOpen(true)}
-        onOpenMemoryCore={() => setIsMemoryCoreOpen(true)}
-        isLiveVoiceCallActive={isLiveVoiceCallActive}
-        liveCallDuration={liveCallDuration}
-        onToggleLiveVoiceCall={toggleLiveVoiceCall}
-        isLiveVisionActive={isLiveVisionActive}
-        onToggleLiveVision={() => setIsLiveVisionActive((prev) => !prev)}
-        renderEngine={renderEngine}
-        onToggleRenderEngine={setRenderEngine}
-        isPlainMode={isPlainMode}
-        onTogglePlainMode={() => setIsPlainMode((prev) => !prev)}
-        onOpenMenu={() => setIsMenuDrawerOpen(true)}
-        isMenuOpen={isMenuDrawerOpen}
-        isTalking={isTalking}
-        isListening={isListening}
-        isThinking={isThinking}
-        isPlayingMusic={isPlayingMusic}
-        currentTrackTitle={currentTrack.title}
-      />
+      {/* Minimal Live Call badge in OS mode only when call is active */}
+      {isOsMode && isLiveVoiceCallActive && (
+        <button
+          type="button"
+          onClick={toggleLiveVoiceCall}
+          className="fixed top-[max(56px,calc(env(safe-area-inset-top)+48px))] right-2.5 z-40 h-11 px-3 rounded-2xl bg-rose-600 text-white text-[12px] font-bold shadow-lg flex items-center gap-1.5"
+        >
+          <PhoneOff className="w-3.5 h-3.5" />
+          <span>{`${Math.floor(liveCallDuration / 60)}:${String(liveCallDuration % 60).padStart(2, '0')}`}</span>
+        </button>
+      )}
 
-      {/* Main Character Stage Viewport */}
-      <main className={`relative w-full h-full flex items-center justify-center ${isPlainMode ? 'p-0' : 'pt-16 pb-24 px-2'} overflow-hidden`}>
-        <div className="relative w-full h-full max-w-5xl flex items-center justify-center">
+      {/* Floating comic caption in native Android overlay mode */}
+      {isNativeOverlay && osExternalCaption && (
+        <div
+          key={osExternalCaption.id}
+          className="fixed z-40 pointer-events-none animate-os-caption comic-reaction-text comic-reaction-alert text-[clamp(1.25rem,8vw,1.9rem)] leading-none text-center whitespace-nowrap"
+          style={{ left: '50%', top: '76%' }}
+        >
+          {osExternalCaption.text}
+        </div>
+      )}
+
+      {/* Header Bar (Studio mode only) */}
+      {!isOsMode && !isNativeOverlay && (
+        <CompanionHeader
+          selectedCharacter={selectedCharacter}
+          allCharacters={CHARACTER_PRESETS}
+          onSelectCharacter={handleSelectCharacter}
+          affectionLevel={affectionLevel}
+          affectionScore={affectionScore}
+          onOpenAffection={() => setIsAffectionOpen(true)}
+          onOpenMemoryCore={() => setIsMemoryCoreOpen(true)}
+          isLiveVoiceCallActive={isLiveVoiceCallActive}
+          liveCallDuration={liveCallDuration}
+          onToggleLiveVoiceCall={toggleLiveVoiceCall}
+          isLiveVisionActive={isLiveVisionActive}
+          onToggleLiveVision={() => setIsLiveVisionActive((prev) => !prev)}
+          renderEngine={renderEngine}
+          onToggleRenderEngine={setRenderEngine}
+          isPlainMode={isPlainMode}
+          onTogglePlainMode={() => setIsPlainMode((prev) => !prev)}
+          onOpenMenu={() => setIsMenuDrawerOpen(true)}
+          isMenuOpen={isMenuDrawerOpen}
+          isTalking={isTalking}
+          isListening={isListening}
+          isThinking={isThinking}
+          isPlayingMusic={isPlayingMusic}
+          currentTrackTitle={currentTrack.title}
+          isLightStudio={isLightStudio}
+        />
+      )}
+
+      {/* Main Character Stage Viewport (In OS mode, floats transparently IN FRONT of windows with click-through except on her body) */}
+      <main
+        className={
+          isNativeOverlay
+            ? 'fixed inset-0 z-20 overflow-hidden bg-transparent'
+            : isOsMode
+            ? 'fixed inset-0 z-20 pointer-events-none overflow-hidden'
+            : `relative w-full h-full flex items-center justify-center ${
+                isPlainMode
+                  ? 'p-0'
+                  : isLightStudio
+                  ? 'pt-[max(0.5rem,env(safe-area-inset-top))] pb-[calc(3.75rem+env(safe-area-inset-bottom))] sm:pt-6 sm:pb-16 px-1 sm:px-4 lg:px-8'
+                  : 'pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:pt-16 sm:pb-24 px-1 sm:px-4 lg:px-8'
+              } overflow-hidden`
+        }
+      >
+        <div className="relative w-full h-full flex items-center justify-center">
           {renderEngine === '3d-vrm' ? (
             <VRMCharacterCanvas
               character={selectedCharacter}
@@ -1247,7 +1650,13 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               isThinking={isThinking}
               isPlayingMusic={isPlayingMusic}
               isDancing={isDancing}
-              showFloorProjector={true}
+              showFloorProjector={!isLightStudio && !isOsMode && !isNativeOverlay}
+              isLightStudio={isLightStudio}
+              osStageMode={isOsMode}
+              osStagePose={isOsMode ? osStagePose : null}
+              externalAction={externalVrmAction}
+              externalCameraResetId={externalCameraResetId}
+              externalCameraFraming={cameraFraming}
               customVrmUrl={customVrmUrl}
               activeStance={activeStance}
               onSelectStance={setActiveStance}
@@ -1270,7 +1679,8 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
               isThinking={isThinking}
               isPlayingMusic={isPlayingMusic}
               isDancing={isDancing}
-              showFloorProjector={true}
+              showFloorProjector={!isLightStudio && !isOsMode}
+              isLightStudio={isLightStudio}
               onHeadPat={handleHeadPat}
               onCheekPoke={handleCheekPoke}
             />
@@ -1278,8 +1688,8 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         </div>
       </main>
 
-      {/* Live Conversation Subtitle & HUD (Positioned above clean chat bar) */}
-      {!isPlainMode && (
+      {/* Live Conversation Subtitle & HUD (Hidden in native overlay mode) */}
+      {!isNativeOverlay && !isPlainMode && (!isOsMode || isOsChatOpen || isLiveVoiceCallActive) && (
         <ChatHUD
           lastMessage={lastMessage}
           chatHistory={chatHistory}
@@ -1297,11 +1707,24 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           onToggleLiveVoiceCall={toggleLiveVoiceCall}
           onOpenVoiceSettings={() => setIsVoiceSettingsOpen(true)}
           activeVoiceName={voiceSettings.geminiVoice}
+          isLightStudio={isLightStudio}
         />
       )}
 
-      {/* Unified Minimalist 2099 Chat & Action Bar */}
-      {!isPlainMode && (
+      {/* Close OS Chat button when expanded in OS mode */}
+      {isOsMode && isOsChatOpen && (
+        <button
+          type="button"
+          onClick={() => setIsOsChatOpen(false)}
+          aria-label="Hide chat bar"
+          className="fixed right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 w-10 h-10 rounded-full bg-white border border-slate-300 text-slate-700 shadow-lg flex items-center justify-center hover:bg-slate-100"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      )}
+
+      {/* Bottom Chat & Status Bar (Hidden in native overlay mode) */}
+      {!isNativeOverlay && !isPlainMode && (!isOsMode || isOsChatOpen) && (
         <CompanionChatBar
           selectedCharacter={selectedCharacter}
           isListening={isListening}
@@ -1311,6 +1734,8 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           onStopPushToTalk={stopPushToTalk}
           onSendMessage={handleSendMessage}
           isThinking={isThinking}
+          isTalking={isTalking}
+          currentEmotion={currentEmotion}
           onOpenVision={() => setIsVisionOpen(true)}
           onOpenWardrobe={() => setIsWardrobeOpen(true)}
           onOpenMusic={() => setIsMusicPlayerOpen(true)}
@@ -1328,6 +1753,39 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
           isDancing={isDancing}
           onToggleDance={() => setIsDancing((prev) => !prev)}
           onTriggerEmotion={(emo) => setCurrentEmotion(emo)}
+          isLightStudio={isLightStudio}
+          onTriggerQuickAction={(type) => {
+            const actionEmotionMap: Partial<Record<FacialActionType, EmotionType>> = {
+              wave: 'happy',
+              pat: 'love',
+              shy: 'shy',
+              embarrassed: 'embarrassed',
+              love: 'love',
+              wink: 'wink',
+              angry: 'pout',
+              surprised: 'surprised',
+              excited: 'excited',
+              crying: 'crying',
+            };
+            const mapped = actionEmotionMap[type];
+            if (mapped) {
+              setCurrentEmotion(mapped);
+            }
+            setExternalVrmAction({ type, id: Date.now() });
+          }}
+          onSelectVrmPreset={(url) => setCustomVrmUrl(url)}
+          onResetCamera={() => {
+            setCameraFraming('full');
+            setExternalCameraResetId((prev) => prev + 1);
+          }}
+          cameraFraming={cameraFraming}
+          onToggleCameraFraming={() =>
+            setCameraFraming((prev) => (prev === 'full' ? 'portrait' : 'full'))
+          }
+          isLiveVoiceCallActive={isLiveVoiceCallActive}
+          onToggleLiveVoiceCall={toggleLiveVoiceCall}
+          renderEngine={renderEngine}
+          onToggleRenderEngine={setRenderEngine}
         />
       )}
 
@@ -1340,11 +1798,17 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         onSelectCharacter={handleSelectCharacter}
         renderEngine={renderEngine}
         onToggleRenderEngine={setRenderEngine}
+        stageMode={stageMode}
+        onToggleStageMode={handleToggleStageMode}
         activeStance={activeStance}
         onSelectStance={setActiveStance}
-        onUploadVrmFile={(file) => {
+        onCustomVRMUpload={(file) => {
           const url = URL.createObjectURL(file);
           setCustomVrmUrl(url);
+        }}
+        onResetCamera={() => {
+          setCameraFraming('full');
+          setExternalCameraResetId((prev) => prev + 1);
         }}
         onOpenWardrobe={() => setIsWardrobeOpen(true)}
         onOpenVoiceSettings={() => setIsVoiceSettingsOpen(true)}
@@ -1360,11 +1824,32 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
 
       {/* Floating Synapse Memory Toast */}
       {memoryToast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-2xl bg-cyan-950/90 border border-cyan-400/50 shadow-2xl backdrop-blur-md flex items-center gap-2 text-xs font-mono text-cyan-200 animate-bounce">
-          <Brain className="w-4 h-4 text-cyan-400 animate-pulse" />
-          <span>
-            {selectedCharacter.name} remembered: <strong className="text-white">"{memoryToast}"</strong>
+        <div
+          className={`fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-16 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] sm:max-w-md px-3.5 py-2 rounded-2xl shadow-xl backdrop-blur-md flex items-center gap-2 text-xs animate-bounce border ${
+            isLightStudio
+              ? 'bg-white/95 border-slate-200 text-slate-700'
+              : 'bg-cyan-950/90 border-cyan-400/50 font-mono text-cyan-200'
+          }`}
+        >
+          <Brain className={`w-4 h-4 shrink-0 animate-pulse ${isLightStudio ? 'text-slate-700' : 'text-cyan-400'}`} />
+          <span className="truncate">
+            {selectedCharacter.name} remembered:{' '}
+            <strong className={isLightStudio ? 'text-slate-900' : 'text-white'}>"{memoryToast}"</strong>
           </span>
+        </div>
+      )}
+
+      {/* Live Voice Call Status / Fallback Notice */}
+      {liveCallNotice && (
+        <div
+          className={`fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-16 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] sm:max-w-md px-3.5 py-2 rounded-2xl shadow-xl backdrop-blur-md flex items-center gap-2 text-xs border ${
+            isLightStudio
+              ? 'bg-white/95 border-amber-200 text-slate-700'
+              : 'bg-slate-950/90 border-amber-400/40 font-mono text-amber-200'
+          }`}
+        >
+          <Phone className={`w-3.5 h-3.5 shrink-0 ${isLightStudio ? 'text-amber-600' : 'text-amber-400'}`} />
+          <span>{liveCallNotice}</span>
         </div>
       )}
 
@@ -1422,13 +1907,21 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         onToggle={() => setIsLiveVisionActive((prev) => !prev)}
         onFrameCaptured={(frame) => {
           latestVisionFrameRef.current = frame;
+          if (liveClientRef.current && isLiveVoiceCallActive) {
+            liveClientRef.current.sendVideoFrame(frame);
+          }
         }}
-        onManualAnalyze={(frame) => {
+        onManualAnalyze={(frame, source, userQuestion) => {
           latestVisionFrameRef.current = frame;
-          handleAnalyzeVisionFrame(frame);
+          if (source === 'screen') {
+            handleAskKiraAboutScreen(userQuestion, frame);
+          } else {
+            handleAnalyzeVisionFrame(frame);
+          }
         }}
         isCompanionThinking={isThinking}
         companionName={selectedCharacter.name}
+        isLiveVoiceCallActive={isLiveVoiceCallActive}
       />
 
       <AffectionModal

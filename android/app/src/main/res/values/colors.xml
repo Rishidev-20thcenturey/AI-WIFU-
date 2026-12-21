@@ -1,0 +1,10 @@
+<resources>
+    <color name="kira_bg">#F3F7FE</color>
+    <color name="kira_surface">#FFFFFF</color>
+    <color name="kira_primary">#0284C7</color>
+    <color name="kira_primary_dark">#0369A1</color>
+    <color name="kira_accent">#E11D48</color>
+    <color name="kira_text">#0F172A</color>
+    <color name="kira_muted">#475569</color>
+    <color name="kira_border">#CBD5E1</color>
+</resources>

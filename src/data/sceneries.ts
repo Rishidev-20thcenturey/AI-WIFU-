@@ -5,6 +5,16 @@ import code27BedroomImg from '../assets/images/code27_bedroom_bg_1787598651695.j
 
 export const BACKGROUND_SCENES: BackgroundScene[] = [
   {
+    id: 'studio-dot-white',
+    name: 'Studio Dot Matrix',
+    timeOfDay: 'day',
+    bgGradient: 'from-[#fdfdfd] via-[#fbfbfc] to-[#f6f7f9]',
+    ambientParticles: 'none',
+    description: 'Clean studio white canvas with a subtle staggered diagonal dot-matrix pattern',
+    isLight: true,
+    pattern: 'dot-matrix',
+  },
+  {
     id: 'japanese-girly-room',
     name: 'Japanese Girly Room',
     timeOfDay: 'night',

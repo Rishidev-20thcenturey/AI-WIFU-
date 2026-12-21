@@ -15,10 +15,15 @@ export type EmotionType =
   | 'neutral'
   | 'happy'
   | 'blush'
+  | 'shy'
   | 'pout'
+  | 'angry'
+  | 'embarrassed'
   | 'surprised'
   | 'wink'
+  | 'smug'
   | 'love'
+  | 'excited'
   | 'thinking'
   | 'sleepy'
   | 'crying';
@@ -33,10 +38,11 @@ export interface CharacterPreset {
   personality: string;
   systemPrompt: string;
   voice: {
-    geminiVoice: string; // 'Kore', 'Puck', 'Zephyr', 'Fenrir'
+    geminiVoice: string; // 'Aoede', 'Zephyr', 'Kore', 'Puck', 'Fenrir'
     webSpeechPitch: number;
     webSpeechRate: number;
     voiceGender: 'female';
+    acousticTone?: 'angelic_shrine' | 'tsundere_cat' | 'hologram_idol' | 'mature_actress' | 'cyber_maid' | 'sweet_kouhai';
   };
   appearance: {
     hairStyle: 'twintails' | 'long' | 'bob' | 'ponytail';
@@ -117,9 +123,11 @@ export interface BackgroundScene {
   name: string;
   timeOfDay: 'day' | 'sunset' | 'night' | 'cyber';
   bgGradient: string;
-  ambientParticles: 'sakura' | 'sparkles' | 'rain' | 'hearts' | 'dust';
+  ambientParticles: 'sakura' | 'sparkles' | 'rain' | 'hearts' | 'dust' | 'none';
   description: string;
   imageUrl?: string;
+  isLight?: boolean;
+  pattern?: 'dot-matrix' | 'none';
 }
 
 export type MemoryCategory = 'identity' | 'interest' | 'preference' | 'experience' | 'custom';
@@ -140,3 +148,36 @@ export interface UserMemoryProfile {
   totalConversations: number;
   lastInteraction: number;
 }
+
+export type OSStageMode = 'os' | 'studio';
+
+export type OSBehaviorMode = 'perched' | 'blocking' | 'roaming' | 'peeking' | 'watching';
+
+export interface OSStagePose {
+  mode: OSBehaviorMode;
+  /** Normalized horizontal viewport anchor (0 = left edge, 1 = right edge) */
+  anchorX: number;
+  /** Normalized vertical viewport anchor (0 = top edge, 1 = bottom edge) */
+  anchorY: number;
+  /** Optional target point (e.g., popup button or anime video center) in normalized viewport coords */
+  targetX?: number;
+  targetY?: number;
+  /** Which arm reaches outward in blocking or pointing pose */
+  reachSide?: 'left' | 'right';
+  /** Desired torso facing angle in radians */
+  facingYaw?: number;
+  /** Optional character scale multiplier for OS stage framing */
+  scale?: number;
+  /** Optional walk velocity direction (-1 left, 1 right) while roaming */
+  walkDir?: number;
+}
+
+export interface OSComicCaption {
+  id: number;
+  text: string;
+  tone: 'alert' | 'tease' | 'happy' | 'curious' | 'shy';
+  /** Normalized anchor on viewport (0..1) */
+  x: number;
+  y: number;
+}
+

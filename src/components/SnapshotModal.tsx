@@ -31,7 +31,7 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({
   return (
     <div
       id="snapshot-modal"
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 lg:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <motion.div
@@ -39,7 +39,7 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.92 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-[#0a0a0a] rounded-3xl p-5 shadow-2xl text-[#e5e5e5] border border-white/15 flex flex-col items-center"
+        className="w-full max-w-sm lg:max-w-md bg-[#0a0a0a] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-2xl text-[#e5e5e5] border border-white/15 flex flex-col items-center max-h-[90dvh] overflow-y-auto my-auto"
       >
         {/* Photo Image Frame */}
         <div className="relative w-full aspect-[4/5] bg-black rounded-2xl overflow-hidden border border-white/10 shadow-inner flex items-center justify-center">

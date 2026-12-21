@@ -113,10 +113,10 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 lg:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
       <div
         id="code27-music-player-modal"
-        className="relative w-full max-w-xl max-h-[90vh] rounded-3xl bg-zinc-950/95 border border-white/10 shadow-2xl p-5 sm:p-6 overflow-y-auto flex flex-col gap-4 text-white"
+        className="relative w-full max-w-xl lg:max-w-2xl max-h-[90dvh] rounded-2xl sm:rounded-3xl bg-zinc-950/95 border border-white/10 shadow-2xl p-4 sm:p-6 overflow-y-auto flex flex-col gap-4 text-white"
         style={{
           boxShadow: '0 20px 50px rgba(0,0,0,0.8), 0 0 30px rgba(168,85,247,0.2)',
         }}
@@ -192,7 +192,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
 
         {/* AI Music Generation Section (Lyria 3 Clip & Pro) */}
         <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-pink-300">
               <Wand2 className="w-3.5 h-3.5 text-pink-400" />
               <span>Generate Music (Google Lyria)</span>
@@ -217,18 +217,18 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
             </div>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
               value={lyriaPrompt}
               onChange={(e) => setLyriaPrompt(e.target.value)}
               placeholder="e.g. Japanese anime idol upbeat electro-pop with bright synths"
-              className="flex-1 px-3 py-1.5 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-pink-500"
+              className="flex-1 px-3 py-2 sm:py-1.5 rounded-xl bg-black/40 border border-white/10 text-base sm:text-xs text-white placeholder-white/30 focus:outline-none focus:border-pink-500 min-w-0"
             />
             <button
               onClick={handleGenerateLyria}
               disabled={isGeneratingLyria}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white text-xs font-semibold shadow-md transition disabled:opacity-50 cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white text-xs font-semibold shadow-md transition disabled:opacity-50 cursor-pointer shrink-0"
             >
               {isGeneratingLyria ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -245,7 +245,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
         </div>
 
         {/* Playback Controls & Volume */}
-        <div className="flex items-center justify-between px-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-1 sm:px-2">
           {/* Upload Custom Audio File Button */}
           <div>
             <input
@@ -257,7 +257,7 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
             />
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-white/80 border border-white/10 transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-white/80 border border-white/10 transition cursor-pointer"
               title="Upload your own MP3 file for your waifu to dance to!"
             >
               <Upload className="w-3.5 h-3.5 text-cyan-400" />
@@ -276,8 +276,8 @@ export const MusicPlayerModal: React.FC<MusicPlayerModalProps> = ({
           </div>
 
           {/* Volume Slider */}
-          <div className="flex items-center gap-2 w-28">
-            <Volume2 className="w-4 h-4 text-white/50" />
+          <div className="flex items-center gap-2 w-24 sm:w-28">
+            <Volume2 className="w-4 h-4 text-white/50 shrink-0" />
             <input
               type="range"
               min="0"

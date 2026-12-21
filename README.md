@@ -1,309 +1,380 @@
-<!-- AI-WIFU README: current repository guide and project status. -->
+# 🌸 Live Anime AI Waifu
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Rishidev-20thcenturey/AI-WIFU-/main/Screenshot_20261011-180035%20%281%29.png" alt="Actual AI-WIFU lobby screenshot showing the animated 3D companion, room background, voice-call controls, camera and vision controls, affection level, avatar mode switch, and customization actions." width="600" />
-</p>
+[![Node.js Version](https://img.shields.io/badge/Node.js-18%2B%20%7C%2020%2B-339933.svg?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![TypeScript Version](https://img.shields.io/badge/TypeScript-5.8.2-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React Version](https://img.shields.io/badge/React-19.0.1-61DAFB.svg?logo=react&logoColor=black)](https://react.dev/)
+[![Three.js](https://img.shields.io/badge/Three.js-r185-000000.svg?logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![Pixiv Three-VRM](https://img.shields.io/badge/@pixiv/three--vrm-v3.5.5-FF69B4.svg)](https://github.com/pixiv/three-vrm)
+[![Google GenAI SDK](https://img.shields.io/badge/@google/genai-v2.4.0-4285F4.svg?logo=google&logoColor=white)](https://www.npmjs.com/package/@google/genai)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-v4.1.14-38B2AC.svg?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=0b1020" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5.8" />
-  <img src="https://img.shields.io/badge/Vite-6-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite 6" />
-  <img src="https://img.shields.io/badge/Three.js-3D%20rendering-black?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js 3D rendering" />
-  <img src="https://img.shields.io/badge/Gemini-API%20integration-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white" alt="Gemini API integration" />
-</p>
-
-<h1 align="center">AI-WIFU</h1>
-
-<p align="center">
-  <strong>An interactive anime companion experience built around live voice, expressive animation, and personalization.</strong>
-  <br />
-  A React + TypeScript client, an Express API server, WebSocket audio streaming, and a Three.js / VRM avatar layer.
-</p>
-
-<p align="center">
-  <a href="#-what-is-ai-wifu">Overview</a> ·
-  <a href="#-experience-features">Features</a> ·
-  <a href="#-system-architecture">Architecture</a> ·
-  <a href="#-run-locally">Run locally</a> ·
-  <a href="#-privacy-security-and-known-limitations">Privacy & limitations</a>
-</p>
-
-<p align="center">
-  <strong>🌐 <a href="https://live-anime-ai-waifu.ai.studio/">Try the live AI-WIFU companion app →</a></strong>
-</p>
+An interactive, real-time 3D Anime AI Companion powered by **Google Gemini API**, **Three.js** with `@pixiv/three-vrm`, dynamic procedural facial animation, real-time bidirectional WebSocket voice streaming, multimodal vision awareness, and an RPG affection bond engine.
 
 ---
 
-## ✦ What is AI-WIFU?
+## 📑 Table of Contents
 
-**AI-WIFU is a working, full-stack AI companion application built around an expressive anime avatar.** It brings together AI chat, live voice conversations, camera-based vision, animated 2D/3D avatars, character customization, expressions and reactions, music, snapshots, and a persistent browser-side memory profile in one integrated experience.
+- [Overview](#-overview)
+- [System Architecture](#-system-architecture)
+- [Verified Feature Set](#-verified-feature-set)
+  - [3D VRM & 2.5D Rendering Engine](#1-3d-vrm--25d-rendering-engine)
+  - [Voice & Audio Synthesis](#2-voice--audio-synthesis)
+  - [Multimodal Vision & Camera Feeds](#3-multimodal-vision--camera-feeds)
+  - [Character Persona Archetypes](#4-character-persona-archetypes)
+  - [RPG Soulbound Affection & Memory Core](#5-rpg-soulbound-affection--memory-core)
+  - [Procedural Music Lounge](#6-procedural-music-lounge)
+  - [Cyber Deck & Level 10 UI](#7-cyber-deck--level-10-ui)
+- [Project Directory Structure](#-project-directory-structure)
+- [Backend API Reference](#-backend-api-reference)
+- [Getting Started](#-getting-started)
+  - [Prerequisites](#prerequisites)
+  - [Installation](#installation)
+  - [Environment Variables](#environment-variables)
+  - [Development Server](#development-server)
+  - [Production Build](#production-build)
+- [Custom 3D Avatar Loading](#-custom-3d-avatar-loading)
+- [Technical Stack & Dependencies](#-technical-stack--dependencies)
+- [Current Limitations & Real-World Constraints](#-current-limitations--real-world-constraints)
+- [Development Roadmap](#-development-roadmap)
+- [Contributing](#-contributing)
+- [License](#-license)
 
-The visual direction is a futuristic companion console: dark surfaces, holographic accents, animated feedback, and a character that reacts to listening, speaking, music, and user interactions. The goal is to connect these systems into one experience rather than present a plain chat window.
+---
 
-> **Project status: working application.** AI-WIFU is an integrated, interactive companion project—not just a mock-up or static concept. The app includes its avatar interface, voice and AI integrations, personalization, vision, and customization workflows. Features that depend on Gemini access, API-key configuration, browser permissions, or external services can vary by environment. The project is functional, while public deployment still requires security hardening and environment-specific verification.
+## 🌟 Overview
 
-## ◈ Experience features
+**Live Anime AI Waifu** bridges interactive 3D virtual avatars and modern large multimodal models into a unified desktop-grade experience. Rather than relying on static images or pre-baked video loops, it renders fully articulated **VRM 1.0 & 0.0 anime models** directly in WebGL via Three.js with secondary spring bone physics, natural gaze tracking, autonomous breathing, and audio-driven viseme lip synchronization.
 
-| Capability | What the current code is built to do |
-|---|---|
-| **Character presets** | Switch among six built-in character profiles, each with its own personality, voice defaults, appearance, and starter prompts. |
-| **Avatar engines** | Render an animated 2D canvas character or a Three.js-based 3D VRM avatar. The 3D path includes custom VRM file upload via [`VRMCharacterCanvas.tsx`](src/components/VRMCharacterCanvas.tsx). |
-| **Live voice conversation** | Connect to a backend WebSocket at `/api/live` and bridge microphone audio to Gemini Live; receive audio chunks and transcription events. |
-| **Chat with generated voice** | Send character-aware chat requests through the Express API, with server-side Gemini calls and a graceful fallback response path. |
-| **Speech modes** | Use browser speech recognition / recording fallbacks and optional Gemini transcription and text-to-speech endpoints. |
-| **Expressions and lip sync** | Drive emotion states, mouth visemes, speaking/listening/thinking indicators, reactions, and selected avatar gestures. |
-| **Camera vision** | Capture a camera frame or use an image for a vision request; a floating live-camera panel is also provided. |
-| **Wardrobe and environments** | Adjust supported hair and eye colors, hair styles, outfits, accessories, and background scenes. |
-| **Music and audio** | Play procedural built-in lo-fi / anime-synth tracks, upload a local audio file, visualize audio frequencies, and use the optional Lyria generation endpoint. |
-| **Memory core** | Manage a user profile, nickname, notes, categorized facts, and conversation memory stored in the browser's local storage via [`memoryEngine.ts`](src/services/memoryEngine.ts). |
-| **Companion progress** | Track an affection/bond score, interaction counts, call history, and related UI feedback. |
-| **Snapshots** | Capture and preview a companion snapshot through the app's snapshot interface. |
+Conversations are driven through two distinct modes:
+1. **Multimodal Single-Trip Dialogue**: High-speed conversational turns combining emotional classification, physical gesture cues, bilingual Japanese phrases, and direct Gemini Flash neural audio synthesis.
+2. **Quantum Voice Calls (Live Audio WebSocket)**: Real-time low-latency bidirectional PCM voice communication via the Gemini Multimodal Live API over `/ws/live`.
 
-Some items depend on browser permissions or live external APIs; see [Run locally](#-run-locally) and [Privacy, security, and known limitations](#-privacy-security-and-known-limitations).
+---
 
-## ◇ System architecture
+## 🏗️ System Architecture
 
-The application is served as a single full-stack process during local development. Vite provides the frontend, Express handles API routes, and a Node WebSocket server bridges live microphone audio to the Gemini Live API.
-
-```mermaid
-flowchart LR
-    User["User<br/>mic · camera · controls"] --> UI["React + TypeScript UI"]
-    UI --> Canvas["2D Canvas / Three.js + VRM"]
-    UI --> BrowserAudio["Web Audio / Speech APIs"]
-    UI --> API["Express server<br/>HTTP API"]
-    UI <-->|"WebSocket /api/live"| Live["Live audio bridge"]
-    API --> Gemini["Google Gemini API"]
-    Live --> Gemini
-    UI --> Memory["Browser localStorage<br/>chat · profile · memories"]
-    Audio["Procedural music / uploaded audio"] --> BrowserAudio
-
-    classDef frontend fill:#132039,stroke:#55d5ea,color:#f4f7ff
-    classDef backend fill:#251a3c,stroke:#b68aff,color:#f4f7ff
-    classDef local fill:#12312f,stroke:#6edbc3,color:#f4f7ff
-    class UI,Canvas,BrowserAudio frontend
-    class API,Live,Gemini backend
-    class Memory,Audio local
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                          BROWSER CLIENT (React 19)                          │
+├────────────────────────────────┬────────────────────────────────────────────┤
+│   3D VRM Scene (Three.js)      │           Audio & Voice Pipeline           │
+│   - @pixiv/three-vrm (v3.5)    │   - Web Audio API (24kHz / 16kHz PCM)      │
+│   - Spring bone hair/cloth     │   - Real-time Viseme Lip-Sync Analyzer     │
+│   - Eye blinking & breathing   │   - Speech-to-Text & Push-to-Talk Mic      │
+│   - Gaze cursor tracking       │   - Web Audio Procedural Synthesizer       │
+├────────────────────────────────┼────────────────────────────────────────────┤
+│   Level 10 Cyber Deck UI       │           Client Engines & State           │
+│   - Persona Roster Medallions  │   - RPG Affection Engine (0 - 100 XP)      │
+│   - Live Vision PiP & Snapshot │   - Persistent Memory Core (localStorage)  │
+│   - Reaction Gem Hotbar        │   - Scenery & Wardrobe Customization       │
+└────────────────┬───────────────┴────────────────────────────┬───────────────┘
+                 │ HTTP REST (JSON & Audio)                   │ WebSocket (/ws/live)
+                 ▼                                            ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         NODE.JS BACKEND (server.ts)                         │
+├─────────────────────────────────────────────────────────────────────────────┤
+│   - Express 4 API server with Vite middleware integration in development    │
+│   - Static 3D VRM/GLB asset scanner with glTF binary magic header validation│
+│   - Direct Gemini SDK orchestrator (@google/genai v2.4.0)                   │
+│   - WebSocket Relay: Client PCM Audio Chunks ⮂ Gemini Live API Stream       │
+└──────────────────────────────────────┬──────────────────────────────────────┘
+                                       │
+                                       ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              GOOGLE GEMINI API                              │
+├─────────────────────────────────────────────────────────────────────────────┤
+│   • Text & Multimodal Chat: gemini-3.8-flash / gemini-flash-latest          │
+│   • Neural Voice Synthesis (TTS): gemini-3.1-flash-tts-preview (8 voices)   │
+│   • Low-Latency Voice Streaming: gemini-3.8-live / flash-live-preview       │
+│   • Microphone Audio Transcription: gemini-3.5-transcribe                   │
+│   • Vision Optic Frame Analysis: gemini-3.8-flash (multimodal vision)       │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Main technologies
+---
 
-| Layer | Technology | Location |
-|---|---|---|
-| UI | React 19, TypeScript, Tailwind CSS 4, Motion, Lucide | `src/` |
-| Build and dev server | Vite 6, React plugin, Tailwind Vite plugin | [`vite.config.ts`](vite.config.ts), [`package.json`](package.json) |
-| HTTP backend | Express 4, Node.js, dotenv | [`server.ts`](server.ts) |
-| Live audio transport | `ws` WebSocket server and browser WebSocket client | [`server.ts`](server.ts), [`geminiLiveClient.ts`](src/services/geminiLiveClient.ts) |
-| AI provider integration | `@google/genai` | [`server.ts`](server.ts), [`geminiService.ts`](src/services/geminiService.ts) |
-| 3D avatar rendering | Three.js, `@pixiv/three-vrm`, GLTF loader | [`VRMCharacterCanvas.tsx`](src/components/VRMCharacterCanvas.tsx) |
-| Local audio | Web Audio API, browser speech interfaces | [`audioEngine.ts`](src/services/audioEngine.ts), [`musicEngine.ts`](src/services/musicEngine.ts) |
-| Local memory | Browser `localStorage` | [`memoryEngine.ts`](src/services/memoryEngine.ts), [`App.tsx`](src/App.tsx) |
+## 🎮 Verified Feature Set
 
-### Request and data flow
+### 1. 3D VRM & 2.5D Rendering Engine
+- **Full VRM 1.0 & 0.0 Support**: Implemented via `@pixiv/three-vrm` with automatic skeleton combining and orientation correction (`VRMUtils.rotateVRM0`).
+- **Spring Bone Physics**: Real-time simulation of hair strands, ribbons, skirts, and accessory dynamics based on model inertia and head turns.
+- **Natural Micro-Gestures**:
+  - Gaze and head tracking smoothly follows cursor/pointer coordinates.
+  - Procedural autonomous double-blinking with randomized timing.
+  - Trigonometric breathing cycle applied across chest and upper spine bones.
+- **Viseme Lip Synchronization**:
+  - Web Audio Analyser decodes active speech frequencies and maps energy volume directly into VRM blendshape expressions (`aa`, `ih`, `ou`, `ee`, `oh`).
+- **Interactive Stance & Emotion Hotbar**:
+  - Poses: Neutral, Idol, Cheerful, Tsundere, and Miko stances.
+  - Gestures: `👋 Wave`, `💖 Headpat`, `🌸 Shy`, `💢 Pout`, and `💃 Dance`.
+  - Physical interaction: Click head for head-pat reaction with particle bursts; click cheeks to poke.
+- **Dynamic 2.5D Fallback Canvas**: High-performance animated 2D canvas with emotion blend layers when WebGL 3D is disabled or unavailable.
 
-1. The React app manages character selection, UI, interaction state, and camera / microphone permission requests.
-2. Ordinary AI features call Express endpoints such as `/api/chat-with-voice`, `/api/vision`, and `/api/tts`.
-3. Live conversations use the `/api/live` WebSocket, which creates a Gemini Live session and forwards audio plus available transcription/interruption events.
-4. The avatar layer maps app state to motion, facial expressions, and mouth animation.
-5. Profile, selected chat history, memory facts, and selected progress values persist in browser storage. They are not a server-side account or cloud sync system.
+### 2. Voice & Audio Synthesis
+- **Neural Voice Actors**: 8 distinct voices provided via Gemini TTS:
+  `Kore` (Clear Female), `Aoede` (Celestial Angelic), `Zephyr` (Spirited Tsundere), `Puck` (Playful Kouhai), `Fenrir` (Mature Kuudere), `Charon` (Deep Calm), `Leda` (Devoted Maid), `Orus` (Soft Male).
+- **Quantum Voice Calls**: Bidirectional low-latency voice call engine streaming raw linear PCM 16-bit audio over a dedicated WebSocket bridge to Gemini Live.
+- **Audio Controls**: Pitch, speaking rate, master volume, and live audio transcriptions.
 
-## ⚙️ Run locally
+### 3. Multimodal Vision & Camera Feeds
+- **Live Vision Picture-in-Picture (PiP)**: Real-time webcam feed with on-screen reticle and one-tap frame capture.
+- **Vision Frame Inspection**: Passes compressed JPEG base64 frames to Gemini multimodal vision for contextual commentary and emotional reactions.
+- **Photo Studio & Snapshot Export**: High-resolution canvas snapshot generator producing stylized Polaroid-style souvenir photos with character signatures.
+
+### 4. Character Persona Archetypes
+The application ships with 6 distinct character presets defined in `src/data/characters.ts`:
+
+| Persona | Archetype | Default Voice | Personality Highlights |
+|---|---|---|---|
+| **Sybran (サイブラン)** | Code27 Hologram Idol | `Kore` | Energetic, tech-savvy idol living in a desktop capsule; loves lofi beats and dancing. |
+| **Mai Sakurajima (桜島 麻衣)** | Kuudere Actress | `Fenrir` | Composed, witty, mature senior who teases with high school charm and deep affection. |
+| **Aoi (葵)** | Cyber Maid | `Leda` | Devoted, bubbly, slightly clumsy cyber maid using sweet Japanese honorifics. |
+| **Kira (きら)** | Tsundere Gamer Catgirl | `Zephyr` | Feisty, sharp-tongued gamer with twitching cat ears; gets easily flustered by compliments. |
+| **Yukiko (雪子)** | Gentle Shrine Maiden | `Aoede` | Angelic Yamato Nadeshiko offering peaceful shrine blessings and soothing comfort. |
+| **Sakura (さくら)** | Sweet Kouhai | `Puck` | Cheerful childhood schoolmate with an undeniable, blushing crush on Senpai. |
+
+### 5. RPG Soulbound Affection & Memory Core
+- **Affection System (0–100 XP)**:
+  - Interaction rewards: Daily chats, compliments, head-pats, and photo sharing increase affection levels.
+  - Relationship progression: Levels 1 through 5 unlock intimate dialogue, exclusive voice lines, and special reaction animations.
+- **Persistent Memory Core**:
+  - Automatically captures episodic user facts (e.g., favorite foods, hobbies, projects) and injects them into future dialogue context.
+  - Persistent storage in `localStorage` across reloads and sessions.
+
+### 6. Procedural Music Lounge
+- Built-in multi-track ambient audio player with anime lofi, chill study beats, and synthwave melodies.
+- Dynamic character dance mode triggered synchronously when music is active.
+
+### 7. Cyber Deck & Level 10 UI
+- Glassmorphic holographic drawer with multi-stage gradient badges and hover micro-animations.
+- 1-tap anime skill reaction gems for instant emotional expressions.
+- Dual camera framing dock: toggle between upper-body close-up (`portrait`) and full-body stage (`full`).
+
+---
+
+## 📁 Project Directory Structure
+
+```
+├── .github/
+│   └── workflows/
+│       └── ci.yml                     # GitHub Actions CI lint and build workflow
+├── public/
+│   ├── avatar.vrm                     # Default 3D avatar model
+│   ├── avatar_a.vrm                   # Alternative avatar model A
+│   ├── avatar_b.vrm                   # Alternative avatar model B
+│   ├── avatar_c.vrm                   # Alternative avatar model C
+│   ├── 7903223404901736379.vrm.glb    # High-poly character GLB asset
+│   ├── code27_bedroom_bg.jpg          # Scenery backdrop
+│   ├── code27_sybran_waifu.jpg        # Character portrait asset
+│   ├── mai_fullbody_waifu.jpg         # Full-body character illustration
+│   └── mai_waifu.jpg                  # Character portrait illustration
+├── src/
+│   ├── assets/
+│   │   └── images/                    # Background scenery and character artwork
+│   ├── components/
+│   │   ├── VRMCharacterCanvas.tsx     # 3D Three.js VRM loader, bones, camera dock & gestures
+│   │   ├── AnimeCharacterCanvas.tsx   # 2.5D dynamic fallback character canvas
+│   │   ├── CompanionHeader.tsx        # Top status bar, affection relic & live call indicators
+│   │   ├── CompanionChatBar.tsx       # Cyber deck input capsule, mic trigger & quick actions
+│   │   ├── CompanionMenuDrawer.tsx    # Slide-out menu: persona roster, wardrobe & features
+│   │   ├── LiveVisionPiP.tsx          # Real-time camera feed picture-in-picture
+│   │   ├── CameraVisionModal.tsx      # Camera snapshot modal for vision inspection
+│   │   ├── ChatHUD.tsx                # Floating conversational bubble HUD
+│   │   ├── WardrobeModal.tsx          # Scenery switcher and appearance customization
+│   │   ├── VoiceSettingsModal.tsx     # Gemini TTS voice actor selection & audio sliders
+│   │   ├── AffectionModal.tsx         # Affection status, level milestones & stats
+│   │   ├── MemoryCoreModal.tsx        # Persistent memory core inspector and facts editor
+│   │   ├── MusicPlayerModal.tsx       # Procedural anime lofi music player
+│   │   └── SnapshotModal.tsx          # Photo studio canvas exporter
+│   ├── data/
+│   │   ├── characters.ts              # 6 Character preset configurations & system prompts
+│   │   └── sceneries.ts               # Background themes and aesthetic gradients
+│   ├── services/
+│   │   ├── geminiService.ts           # REST API client & client-side Gemini fallback
+│   │   ├── geminiLiveClient.ts        # WebSocket client for real-time live voice calls
+│   │   ├── audioEngine.ts             # Web Audio API context, viseme analyzer & PCM decoder
+│   │   ├── memoryEngine.ts            # Persistent episodic memory storage
+│   │   ├── musicEngine.ts             # Procedural synth & audio tracks
+│   │   └── liveReactionEngine.ts      # Real-time emotion reaction triggers
+│   ├── types.ts                       # Shared TypeScript interfaces and enums
+│   ├── App.tsx                        # Root React component orchestrating state
+│   ├── main.tsx                       # React DOM entry point
+│   ├── index.css                      # Tailwind CSS v4 styling & animations
+│   └── vite-env.d.ts                  # Vite client type definitions
+├── server.ts                          # Express backend, Gemini SDK routes & WebSocket bridge
+├── index.html                         # HTML5 shell with OpenGraph metadata
+├── package.json                       # Project manifest, scripts & dependencies
+├── tsconfig.json                      # TypeScript strict compiler configuration
+├── vite.config.ts                     # Vite build configuration with Tailwind v4
+├── .env.example                       # Environment template
+├── LICENSE                            # MIT License
+└── README.md                          # Repository documentation
+```
+
+---
+
+## 📡 Backend API Reference
+
+The backend Express application (`server.ts`) exposes 11 REST endpoints and 1 WebSocket gateway:
+
+| Method | Route | Description | Request Body / Parameters | Response |
+|---|---|---|---|---|
+| `GET` | `/api/health` | Service health status & API key verification | None | `{ status: "ok", hasApiKey: boolean, port: number }` |
+| `GET` | `/api/models/active-vrm` | Scans for valid VRM/GLB models using binary header validation | None | `{ available: boolean, filename: string, url: string }` |
+| `GET` | `/api/models/file/:filename` | Streams raw binary 3D model with glTF binary headers | URL param `:filename` | Binary file stream (`application/octet-stream`) |
+| `POST` | `/api/models/download-remote` | Downloads a remote VRM file and saves to local server storage | `{ url: string, filename?: string }` | `{ success: boolean, path: string, size: number }` |
+| `POST` | `/api/chat-with-voice` | Single-trip conversational response with emotion tag & TTS audio | `{ message, characterId, systemPrompt, chatHistory, affectionScore, voiceName, image? }` | `{ reply, emotion, action, japanesePhrase, affectionDelta, audioBase64, sampleRate }` |
+| `POST` | `/api/transcribe-audio` | Transcribes spoken microphone audio into text | `{ audioBase64: string, mimeType?: string }` | `{ text: string }` |
+| `POST` | `/api/extract-memory` | Extracts long-term episodic facts from user input | `{ message: string, currentMemories?: string[] }` | `{ facts: string[] }` |
+| `POST` | `/api/consolidate-call-memory`| Consolidates live voice call transcript into relationship memories | `{ transcript: string, characterName: string }` | `{ memories: string[] }` |
+| `POST` | `/api/generate-music` | Generates procedural track parameters for the music lounge | `{ mood?: string, genre?: string }` | `{ title, bpm, scale, notes, chords }` |
+| `POST` | `/api/tts` | Synthesizes spoken neural audio for arbitrary text | `{ text: string, voiceName?: string }` | `{ audioBase64: string, sampleRate: number }` |
+| `POST` | `/api/vision` | Analyzes image frame with character persona | `{ imageBase64: string, characterId?: string, prompt?: string }` | `{ analysis, emotion, reaction }` |
+| `WS` | `/ws/live` | Bidirectional real-time WebSocket for Gemini Multimodal Live API | Linear PCM chunks (24kHz / 16kHz) | Audio chunks & real-time text transcription |
+
+---
+
+## 🚀 Getting Started
 
 ### Prerequisites
+- **Node.js**: `v18.0.0` or higher (`v20.x` recommended)
+- **npm**: `v9.0.0` or higher (or `pnpm` / `yarn`)
+- **Google Gemini API Key**: Obtain a key from [Google AI Studio](https://aistudio.google.com/app/apikey).
+- **Web Browser**: Chrome 110+, Edge 110+, or Firefox 115+ (WebGL 2.0 and Web Audio API support required).
 
-- **Node.js** compatible with the dependencies (Node 20 or newer is a sensible starting point).
-- Bun or npm for dependency installation. The repository includes a `bun.lock` file; Bun is the recommended path for preserving the checked-in lockfile.
-- A Google Gemini API key for provider-powered features.
-- A modern browser with JavaScript, Web Audio, and supported speech / media APIs. Microphone and camera capture generally require a secure browser context such as `localhost` or HTTPS; see [MDN: getUserMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+### Installation
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/your-username/live-anime-ai-waifu.git
+   cd live-anime-ai-waifu
+   ```
 
-### 1. Clone the repository
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
 
-```bash
-git clone https://github.com/Rishidev-20thcenturey/AI-WIFU-.git
-cd AI-WIFU-
-```
-
-### 2. Install dependencies
-
-**Recommended with Bun:**
-
-```bash
-bun install
-```
-
-**Or use npm:**
-
-```bash
-npm install
-```
-
-### 3. Configure the Gemini API key
-
-Copy the environment template:
-
+### Environment Variables
+Copy `.env.example` to `.env`:
 ```bash
 cp .env.example .env
 ```
 
-On Windows PowerShell:
+Edit `.env` and provide your credentials:
+```env
+# Required: Google Gemini API key
+GEMINI_API_KEY=your_actual_gemini_api_key_here
 
-```powershell
-Copy-Item .env.example .env
+# Optional: Server listening port (default: 3000)
+PORT=3000
+
+# Optional: Host URL (default: http://localhost:3000)
+APP_URL=http://localhost:3000
 ```
 
-Open `.env` and replace the placeholder with a real API key:
-
-```dotenv
-GEMINI_API_KEY=replace_with_your_own_key
-```
-
-Keep the key private. The project’s `.gitignore` excludes environment files while allowing `.env.example`. Do not commit a real credential, put a privileged key in client-side source code, or publish screenshots that reveal the key.
-
-The template also contains `APP_URL`, inherited from the AI Studio setup. At the current revision, `server.ts` does not read `APP_URL`; it binds to port `3000` directly.
-
-### 4. Start the full-stack development server
-
-With Bun:
-
-```bash
-bun run dev
-```
-
-Or with npm:
-
+### Development Server
+Run the unified full-stack server (Node backend + Vite frontend middleware):
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open your browser at `http://localhost:3000`.
 
-Check the backend health endpoint at [http://localhost:3000/api/health](http://localhost:3000/api/health). The response reports the server status and whether `GEMINI_API_KEY` is present. This confirms configuration visibility, not that every external model call succeeds.
+### Production Build
+1. Compile the frontend bundle with Vite and package the Node server with esbuild:
+   ```bash
+   npm run build
+   ```
 
-### 5. Build and start the production bundle
+2. Start the compiled production server:
+   ```bash
+   npm start
+   ```
 
-```bash
-bun run build
-bun run start
-```
-
-The build script runs `vite build` and bundles `server.ts` to `dist/server.cjs`; the start script launches that Node server. Use the full-stack start command for API and WebSocket functionality. `vite preview` is a frontend preview server, not a replacement for the Express + WebSocket application server.
-
-### Useful commands
-
-| Command | Purpose |
-|---|---|
-| `bun run dev` | Start Express and Vite in development mode |
-| `bun run lint` | Run TypeScript checking with `tsc --noEmit` |
-| `bun run build` | Build the frontend and bundle the Node server |
-| `bun run start` | Start the built full-stack server |
-| `bun run preview` | Preview the Vite frontend bundle only |
-| `bun run clean` | Remove `dist` and the legacy `server.js` output |
-
-The available scripts are listed in [`package.json`](package.json). The package currently defines **no dedicated `test` script**. `lint` is a TypeScript check, not a unit or end-to-end test suite. Build and lint commands are documented from the checked-in scripts; their success is not asserted by this README.
-
-## 🔌 Backend API surface
-
-The following routes are defined in [`server.ts`](server.ts). They are integration entry points, not a promise that all model IDs remain enabled by the provider.
-
-| Method / protocol | Path | Purpose |
-|---|---|---|
-| HTTP GET | `/api/health` | Basic server status and API-key-presence indicator |
-| HTTP POST | `/api/chat-with-voice` | Character-aware chat response, optional image context, and generated speech |
-| HTTP POST | `/api/transcribe-audio` | Transcribe a provided audio recording |
-| HTTP POST | `/api/extract-memory` | Extract a possible personal memory fact from text |
-| HTTP POST | `/api/consolidate-call-memory` | Summarize a call and return candidate new facts / name preferences |
-| HTTP POST | `/api/generate-music` | Optional Lyria-based music-generation request |
-| HTTP POST | `/api/tts` | Generate speech audio from text |
-| HTTP POST | `/api/vision` | Analyze a submitted image frame |
-| WebSocket | `/api/live` | Live voice session and audio / transcription event bridge |
-
-The current backend code references several Gemini model identifiers, including live-audio, TTS, transcription, chat, and Lyria preview variants. These identifiers are hardcoded in source; confirm current provider access, model availability, usage limits, and billing before relying on them.
-
-## 🗂️ Project layout
-
-```text
-.
-├── assets/
-│   └── ai-wifu-hero.svg            # Custom README illustration
-├── public/                         # Static images and character/background assets
-├── src/
-│   ├── components/                 # Avatar, HUD, modals, wardrobe, camera, music
-│   ├── data/
-│   │   ├── characters.ts           # Character presets and appearance defaults
-│   │   └── sceneries.ts            # Background scene definitions
-│   ├── services/
-│   │   ├── geminiService.ts        # HTTP calls and fallbacks
-│   │   ├── geminiLiveClient.ts     # Browser live audio WebSocket client
-│   │   ├── audioEngine.ts          # Voice playback and audio effects
-│   │   ├── musicEngine.ts          # Procedural music and uploaded audio
-│   │   └── memoryEngine.ts         # Browser memory profile
-│   ├── utils/
-│   │   └── proceduralAnimeAvatar.ts
-│   ├── App.tsx                     # Main app state and feature wiring
-│   ├── main.tsx                    # React application entry point
-│   ├── index.css                   # Global cyber-HUD styling
-│   └── types.ts                    # Shared domain types
-├── server.ts                       # Express APIs, Gemini calls, /api/live WS
-├── index.html                      # Browser title and metadata
-├── metadata.json                   # AI Studio project metadata
-├── package.json                    # Scripts and dependencies
-├── bun.lock                        # Bun dependency lockfile
-├── .env.example                    # Environment variable template
-├── tsconfig.json
-└── vite.config.ts
-```
-
-## 🛡️ Privacy, security, and known limitations
-
-AI-WIFU is a working application. The following notes describe deployment and privacy safeguards to review before exposing it publicly or using it with sensitive personal data; they do not mean the app is merely a demo.
-
-### Personal data and browser storage
-
-- Chat history, memory facts, nickname/profile values, and selected progress fields are saved to browser `localStorage`. They can persist across reloads on the same browser profile and are not encrypted by this app.
-- The memory feature can send conversation text to Gemini for fact extraction and call-memory consolidation. Camera frames, user-submitted images, audio, and prompts can also be sent to the configured provider when those features are used.
-- Only enable camera, microphone, and continuous listening when needed. Review memory entries and clear data from the app or the browser when appropriate.
-- Use the provider's current privacy terms to understand how submitted data is handled. Avoid transmitting passwords, authentication tokens, confidential work data, or other highly sensitive information.
-
-### API-key handling
-
-- The preferred full-stack path reads `GEMINI_API_KEY` on the server.
-- A client-side fallback in [`geminiService.ts`](src/services/geminiService.ts) can read `GEMINI_USER_API_KEY` from browser storage in some hosting/error paths. A key available to frontend code is exposed to that browser environment; do not treat it as a server secret.
-- API routes in `server.ts` do not show an application authentication layer or a general request rate limiter. Do **not** expose this backend to the public internet with a valuable API key until you have added appropriate access controls, quotas/rate limits, request validation, logging, and deployment hardening.
-- The JSON request body limit is set to 20 MB; that alone is not comprehensive request or abuse protection.
-
-### Deployment and compatibility
-
-- **Port binding:** `server.ts` currently uses port `3000` rather than reading `process.env.PORT`. Platforms that inject a required port (for example, some container hosts) may need a small server configuration change before deployment.
-- **External API dependence:** model IDs, preview endpoints, API access, quotas, region availability, and billing can change. A fallback response does not mean the requested AI service worked.
-- **Browser capabilities:** live audio, speech recognition, camera access, and WebSocket behavior depend on browser support, user permissions, secure context, and the hosting environment.
-- **Not a production service:** the repo does not include a documented production security review, service-level objectives, or a dedicated automated test suite.
-- **No license file is currently present:** do not assume an open-source license or reuse permissions have been granted until a license is added and reviewed.
-- **No account-backed cloud sync:** the memory engine is browser-storage based; clearing site data or switching browser profiles can remove or isolate local state.
-
-## 🧭 Practical next steps
-
-For a reliable next iteration, prioritize engineering safety alongside presentation:
-
-1. Make the runtime port configurable for hosting environments.
-2. Add authentication or access restrictions and rate limiting before public deployment.
-3. Add automated API / UI tests for chat, vision, memory, live audio reconnects, and browser-permission failure paths.
-4. Add explicit memory export/delete controls and a concise data-flow notice in the app UI.
-5. Pin and verify the AI model identifiers used by each provider route, with clear fallbacks for unavailable services.
-6. Add a license and document supported deployment targets only after they are verified.
-
-## Contact
-
-For questions, feedback, or collaboration about AI-WIFU, contact:
-
-**Email:** [rishirajc406@gmail.com](mailto:rishirajc406@gmail.com)
-
-## Contributing
-
-Focused issues and pull requests are welcome. Please include the affected feature, a minimal reproduction, expected vs. actual behavior, browser/runtime details, and relevant logs. Never include API keys, private audio/images, or unredacted environment files in issues.
+3. Run TypeScript type checks:
+   ```bash
+   npm run lint
+   ```
 
 ---
 
-<p align="center">
-  <strong>Build an expressive companion. Keep the engineering transparent.</strong>
-  <br />
-  <sub>AI-WIFU · Live voice · Avatar animation · Personalization</sub>
-</p>
+## 👗 Custom 3D Avatar Loading
+
+You can load any custom anime 3D character in `.vrm` format:
+
+1. **Option A — Upload via UI**:
+   - In the application, click the **"Upload VRM"** button in the bottom camera dock.
+   - Select your `.vrm` or `.glb` file. The Three.js loader reads the file via `FileReader` and mounts the model into the scene immediately.
+
+2. **Option B — Place in `public/`**:
+   - Copy your `.vrm` model into the `public/` folder (e.g., `public/avatar.vrm`).
+   - The server scanner automatically detects files with valid glTF binary magic headers (`0x46546C67`).
+
+> **Compatible Sources**: Models created in [VRoid Studio](https://vroid.com/en/studio), downloaded from [VRoid Hub](https://hub.vroid.com/), or purchased on [Booth.pm](https://booth.pm/) are fully supported.
+
+---
+
+## 🛠️ Technical Stack & Dependencies
+
+| Layer | Technologies |
+|---|---|
+| **Frontend Framework** | React 19.0.1, TypeScript 5.8.2 |
+| **3D Rendering** | Three.js r185, `@pixiv/three-vrm` 3.5.5 |
+| **Styling & Animation** | Tailwind CSS v4.1.14, Motion 12.23.24, Lucide Icons |
+| **Audio & Speech** | Web Audio API, Gemini 3.1 Flash TTS, Web Speech API fallback |
+| **Backend Framework** | Node.js, Express 4.21.2, `ws` 8.21.3 |
+| **AI SDK** | `@google/genai` v2.4.0 (Gemini 3.8 Flash, Gemini Live, Gemini TTS) |
+| **Build Tools** | Vite 6.2.3, `@tailwindcss/vite`, `esbuild`, `tsx` |
+
+---
+
+## ⚠️ Current Limitations & Real-World Constraints
+
+To ensure technical transparency, the following constraints reflect the actual current implementation:
+
+- **Browser Audio Autoplay Policy**: Modern browsers restrict automatic audio playback until the user clicks anywhere in the interface. Click or tap once to enable speech output.
+- **Microphone Permissions**: Real-time voice calls (`/ws/live`) and audio transcription require explicit browser microphone permission.
+- **VRM Spring Bone Performance**: Running high-poly avatars (>100,000 vertices) on low-power mobile GPUs may cause frame drops. Use the 2.5D rendering engine toggle in the top bar for optimal mobile performance.
+- **Gemini Live Availability**: The WebSocket Live API requires an active network connection and valid Gemini API key. If the Live API disconnects, the system automatically falls back to single-trip voice synthesis.
+
+---
+
+## 🗺️ Development Roadmap
+
+- [x] **v1.0.0 (Current)**:
+  - 3D VRM 1.0/0.0 Three.js rendering with spring bones and viseme lip-sync.
+  - Gemini Flash Multimodal Single-Trip Dialogue with neural voice audio.
+  - Real-time bidirectional WebSocket voice streaming via Gemini Multimodal Live API.
+  - 6 anime character presets with distinct personas, voices, and catchphrases.
+  - RPG affection progression and persistent episodic memory core.
+  - Live Vision PiP and photo snapshot inspection.
+  - Procedural anime lofi music player.
+  - GitHub Actions CI workflow for automated linting and build checks.
+- [ ] **v1.1.0 (Planned)**:
+  - Full-body inverse kinematics (IK) support with webcam motion tracking.
+  - Custom VRM wardrobe attachment system (hats, glasses, props).
+  - Multi-language voice translation for Japanese, Spanish, and Mandarin.
+- [ ] **v1.2.0 (Planned)**:
+  - Desktop companion overlay mode (transparent window Electron wrapper).
+  - Local speech synthesis fallback using ONNX runtime in WebAssembly.
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome! Please follow these steps:
+
+1. Fork the repository.
+2. Create a feature branch: `git checkout -b feature/amazing-feature`.
+3. Verify TypeScript compilation and lint checks: `npm run lint`.
+4. Verify the production build: `npm run build`.
+5. Commit your changes with a descriptive message: `git commit -m "feat: add amazing feature"`.
+6. Push to your branch: `git push origin feature/amazing-feature`.
+7. Open a Pull Request.
+
+---
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE).

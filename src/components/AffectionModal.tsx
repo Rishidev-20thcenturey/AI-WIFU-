@@ -40,7 +40,7 @@ export const AffectionModal: React.FC<AffectionModalProps> = ({
   return (
     <div
       id="affection-modal"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 lg:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <motion.div
@@ -48,7 +48,7 @@ export const AffectionModal: React.FC<AffectionModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg cyber-panel-glow border-pink-500/40 rounded-3xl p-6 shadow-2xl text-white max-h-[85vh] overflow-y-auto"
+        className="w-full max-w-lg lg:max-w-xl cyber-panel-glow border-pink-500/40 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto my-auto"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-pink-500/20 mb-6">

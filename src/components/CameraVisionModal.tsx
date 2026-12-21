@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, X, Sparkles, RefreshCw, Eye, AlertCircle, Upload, ExternalLink, Image as ImageIcon } from 'lucide-react';
+import { Camera, X, Sparkles, RefreshCw, Eye, AlertCircle, Upload, Image as ImageIcon } from 'lucide-react';
 import { CharacterPreset } from '../types';
 import { motion } from 'motion/react';
 
@@ -87,7 +87,7 @@ export const CameraVisionModal: React.FC<CameraVisionModalProps> = ({
         setCameraError(null);
       } else {
         console.warn('Camera access denied or unavailable:', err);
-        setCameraError('Camera access is restricted in this preview. You can use the photo capture button below or open in a full tab.');
+        setCameraError('Camera access is unavailable in this preview. You can take a live photo or upload an image below.');
       }
     }
 
@@ -157,7 +157,7 @@ export const CameraVisionModal: React.FC<CameraVisionModalProps> = ({
   return (
     <div
       id="camera-vision-modal"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 lg:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <input
@@ -174,7 +174,7 @@ export const CameraVisionModal: React.FC<CameraVisionModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg bg-[#0a0a0a]/95 backdrop-blur-2xl border border-white/10 rounded-3xl p-5 sm:p-6 shadow-2xl text-[#e5e5e5]"
+        className="w-full max-w-lg lg:max-w-xl bg-[#0a0a0a]/95 backdrop-blur-2xl border border-white/10 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl text-[#e5e5e5] max-h-[90dvh] overflow-y-auto my-auto"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
@@ -214,13 +214,6 @@ export const CameraVisionModal: React.FC<CameraVisionModalProps> = ({
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span>Take Live Photo / Upload</span>
-                </button>
-                <button
-                  onClick={() => window.open(window.location.href, '_blank')}
-                  className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open In Full Tab</span>
                 </button>
               </div>
             </div>

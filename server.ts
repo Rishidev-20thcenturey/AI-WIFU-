@@ -1,10 +1,10 @@
 import express from 'express';
 import http from 'http';
 import path from 'path';
+import fs from 'fs';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Modality, Type } from '@google/genai';
+import { GoogleGenAI, Modality, ThinkingLevel, Type } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
 
 dotenv.config();
 
@@ -12,6 +12,16 @@ const app = express();
 const PORT = 3000;
 
 app.use(express.json({ limit: '20mb' }));
+app.use(express.static(path.join(process.cwd(), 'public'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.vrm') || filePath.endsWith('.glb')) {
+      res.setHeader('Content-Type', 'model/gltf-binary');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+      res.setHeader('Vary', 'Accept-Encoding');
+    }
+  },
+}));
 
 // Lazy Google GenAI Client
 let genAIClient: GoogleGenAI | null = null;
@@ -19,6 +29,7 @@ function getGenAI(): GoogleGenAI | null {
   if (!genAIClient && process.env.GEMINI_API_KEY) {
     genAIClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -39,11 +50,9 @@ async function generateContentWithFallback(
     fallbackModel?: string;
   }
 ) {
-  const modelsToTry = [
-    options.primaryModel || 'gemini-flash-latest',
-    options.fallbackModel || 'gemini-3.1-flash-lite',
-    'gemini-3.7-flash',
-  ];
+  const primary = options.primaryModel || 'gemini-4-hydrogen';
+  const fallback = options.fallbackModel || 'gemini-3.1-flash-lite';
+  const modelsToTry = primary === fallback ? [primary] : [primary, fallback];
 
   let lastError: any = null;
 
@@ -61,15 +70,19 @@ async function generateContentWithFallback(
       const isTransient =
         err?.status === 503 ||
         err?.status === 429 ||
+        err?.status === 404 ||
         err?.code === 503 ||
         err?.code === 429 ||
         err?.message?.includes('high demand') ||
         err?.message?.includes('UNAVAILABLE') ||
         err?.message?.includes('RESOURCE_EXHAUSTED') ||
+        err?.message?.includes('NOT_FOUND') ||
         err?.message?.includes('quota');
 
       if (isTransient && i < modelsToTry.length - 1) {
         await new Promise((resolve) => setTimeout(resolve, 250));
+      } else if (!isTransient) {
+        break;
       }
     }
   }
@@ -78,31 +91,71 @@ async function generateContentWithFallback(
 }
 
 // In-memory TTS Cache and Cooldown Tracker
-const ttsAudioCache = new Map<string, string>();
+interface CachedTtsAudio {
+  audioBase64: string;
+  mimeType: string;
+  sampleRate: number;
+}
+const ttsAudioCache = new Map<string, CachedTtsAudio>();
 let ttsRateLimitCooldownUntil = 0;
 
-// Clean raw text into pure, expressive spoken text for studio AI speech synthesis
+// Clean raw text into pure, expressive spoken text for studio AI speech synthesis & WebSpeech
 function cleanTextForSpeech(raw: string): string {
   if (!raw) return '';
   return raw
     .replace(/\[(?:emotion|action|viseme|mood|pose|character):[^\]]*\]/gi, '')
     .replace(/\[.*?\]/g, '')
     .replace(/\*.*?\*/g, '')
-    .replace(/[\(（][^a-zA-Z0-9\s]{1,}[\)）]/g, '')
-    .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
+    .replace(/[\(（][^\w\u3040-\u30ff\u4e00-\u9faf]*[\)）][\/\\]?/g, '')
+    .replace(/[\(（][^a-zA-Z0-9\u3040-\u30ff\u4e00-\u9faf]{2,}.*?[\)）][\/\\]?/g, '')
+    .replace(/[><^][\/\\_-]{2,}[><^]/g, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .replace(/https?:\/\/\S+/g, '')
     .replace(/`{1,3}[^`]*`{1,3}/g, '')
+    // Normalize anime stammers ("M-More" -> "More", "B-Baka" -> "Baka") so TTS never spells letters
+    .replace(/\b([A-Za-z])-\1([a-zA-Z]*)/g, '$1$2')
+    // Normalize expressive elongated interjections for natural pronunciation
+    .replace(/\bk+y+a{2,}[~!]*/gi, 'Kyah!')
+    .replace(/\be+h+e+h+e+[~!]*/gi, 'Hehe,')
+    .replace(/\ba+h+a+h+a+[~!]*/gi, 'Haha,')
+    .replace(/\bm+o+u+[~!]*/gi, 'Moh,')
+    .replace(/~+/g, ',')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-// Generate Speech Audio Buffer via Gemini 3.1 Flash TTS with Caching & Rate-Limit Cooldown
+function parseSampleRateFromMime(mimeType?: string, fallback: number = 24000): number {
+  if (!mimeType) return fallback;
+  const match = mimeType.match(/rate=(\d+)/i);
+  if (match) {
+    const parsed = parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed >= 8000 && parsed <= 96000) {
+      return parsed;
+    }
+  }
+  return fallback;
+}
+
+function detectAudioMimeFromBase64(base64Audio: string, declaredMime?: string): string {
+  if (declaredMime) return declaredMime;
+  try {
+    const head = Buffer.from(base64Audio.slice(0, 24), 'base64');
+    if (head.length >= 12 && head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WAVE') {
+      return 'audio/wav';
+    }
+  } catch {
+    // ignore
+  }
+  return 'audio/pcm;rate=24000';
+}
+
+// Generate Speech Audio Buffer via Gemini 3.8 Flash Lite TTS with Caching & Rate-Limit Cooldown
 async function synthesizeStudioVoice(
   ai: GoogleGenAI,
   text: string,
   voiceName: string = 'Kore',
   _emotion: string = 'happy'
-): Promise<string | null> {
+): Promise<CachedTtsAudio | null> {
   const cleanSpokenText = cleanTextForSpeech(text);
   if (!cleanSpokenText || cleanSpokenText.length < 2) {
     return null;
@@ -119,53 +172,70 @@ async function synthesizeStudioVoice(
     return null;
   }
 
-  try {
-    const validVoices = ['Kore', 'Aoede', 'Zephyr', 'Puck', 'Fenrir', 'Charon', 'Leda', 'Orus'];
-    const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Kore';
+  const validVoices = ['Kore', 'Aoede', 'Zephyr', 'Puck', 'Fenrir', 'Charon', 'Leda', 'Orus'];
+  const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Kore';
 
-    const ttsResponse = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-tts-preview',
-      contents: [
-        {
-          parts: [{ text: cleanSpokenText }],
-        },
-      ],
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: chosenVoice },
+  const ttsModels = [
+    'gemini-3.8-flash-lite-tts',
+    'gemini-3.8-flash-tts',
+  ];
+
+  const errs: string[] = [];
+  for (const ttsModel of ttsModels) {
+    try {
+      const ttsResponse = await ai.models.generateContent({
+        model: ttsModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: cleanSpokenText }],
+          },
+        ],
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: chosenVoice },
+            },
           },
         },
-      },
-    });
+      });
 
-    const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (base64Audio) {
-      if (ttsAudioCache.size > 100) {
-        const first = ttsAudioCache.keys().next().value;
-        if (first) ttsAudioCache.delete(first);
+      const inlineData = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      const base64Audio = inlineData?.data;
+      if (base64Audio) {
+        const mimeType = detectAudioMimeFromBase64(base64Audio, inlineData?.mimeType);
+        const sampleRate = parseSampleRateFromMime(mimeType, 24000);
+        const entry: CachedTtsAudio = { audioBase64: base64Audio, mimeType, sampleRate };
+        if (ttsAudioCache.size > 100) {
+          const first = ttsAudioCache.keys().next().value;
+          if (first) ttsAudioCache.delete(first);
+        }
+        ttsAudioCache.set(cacheKey, entry);
+        return entry;
       }
-      ttsAudioCache.set(cacheKey, base64Audio);
-      return base64Audio;
-    }
-    return null;
-  } catch (err: any) {
-    const errStr = String(err?.message || err || '');
-    const isRateLimit =
-      err?.status === 429 ||
-      err?.code === 429 ||
-      errStr.includes('429') ||
-      errStr.includes('quota') ||
-      errStr.includes('RESOURCE_EXHAUSTED') ||
-      errStr.includes('Quota exceeded');
+      errs.push(`[${ttsModel}] no_audio`);
+    } catch (modelErr: any) {
+      const errStr = String(modelErr?.message || modelErr || '');
+      const isRateLimit =
+        modelErr?.status === 429 ||
+        modelErr?.code === 429 ||
+        errStr.includes('429') ||
+        errStr.includes('quota') ||
+        errStr.includes('RESOURCE_EXHAUSTED');
 
-    if (isRateLimit) {
-      // Cooldown for 60 seconds so subsequent requests instantly use browser speech without failing
-      ttsRateLimitCooldownUntil = Date.now() + 60000;
+      if (isRateLimit) {
+        ttsRateLimitCooldownUntil = Date.now() + 60000;
+      }
+      errs.push(`[${ttsModel}] ${errStr.slice(0, 140)}`);
     }
-    return null;
   }
+
+  if (errs.length > 0) {
+    console.warn('[TTS] Studio voice unavailable, using WebSpeech fallback:', errs.join(' | '));
+    throw new Error(errs.join(' | '));
+  }
+  return null;
 }
 
 // 1. Health check
@@ -224,6 +294,107 @@ function getInCharacterFallback(characterId?: string, _userMessage?: string) {
   };
 }
 
+// 1. Dynamic 3D Avatar Scanner & File Server (Auto-detects valid VRM / GLB models from root or /public)
+app.get('/api/models/active-vrm', (req, res) => {
+  try {
+    const searchDirs = [
+      process.cwd(),
+      path.join(process.cwd(), 'public'),
+      path.join(process.cwd(), 'assets'),
+    ];
+
+    let foundFile: { name: string; fullPath: string } | null = null;
+
+    for (const dir of searchDirs) {
+      if (fs.existsSync(dir)) {
+        const files = fs.readdirSync(dir);
+        for (const file of files) {
+          if (file.toLowerCase().endsWith('.vrm') || file.toLowerCase().endsWith('.glb')) {
+            const fullPath = path.join(dir, file);
+            try {
+              const stat = fs.statSync(fullPath);
+              if (stat.size > 2048) {
+                // Verify GLB magic header
+                const fd = fs.openSync(fullPath, 'r');
+                const header = Buffer.alloc(12);
+                fs.readSync(fd, header, 0, 12, 0);
+                fs.closeSync(fd);
+                const magic = header.readUInt32LE(0);
+                const declaredLen = header.readUInt32LE(8);
+                // 0x46546C67 is 'glTF'
+                if (magic === 0x46546c67 && stat.size >= declaredLen) {
+                  foundFile = {
+                    name: file,
+                    fullPath,
+                  };
+                  break;
+                }
+              }
+            } catch {
+              // invalid or incomplete file, skip
+            }
+          }
+        }
+      }
+      if (foundFile) break;
+    }
+
+    if (foundFile) {
+      return res.json({
+        available: true,
+        filename: foundFile.name,
+        url: `/api/models/file/${encodeURIComponent(foundFile.name)}`,
+      });
+    }
+
+    return res.json({ available: false, url: null });
+  } catch (err) {
+    return res.json({ available: false, error: String(err) });
+  }
+});
+
+// Stream specific VRM / GLB file directly to client
+app.get('/api/models/file/:filename', (req, res) => {
+  const filename = path.basename(req.params.filename);
+  const possiblePaths = [
+    path.join(process.cwd(), filename),
+    path.join(process.cwd(), 'public', filename),
+    path.join(process.cwd(), 'assets', filename),
+  ];
+
+  for (const filePath of possiblePaths) {
+    if (fs.existsSync(filePath)) {
+      res.setHeader('Content-Type', 'model/gltf-binary');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+      res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      return res.sendFile(filePath);
+    }
+  }
+
+  res.status(404).json({ error: '3D model file not found on server' });
+});
+
+// Download remote VRM model into public folder endpoint
+app.post('/api/models/download-remote', async (req, res) => {
+  const { url, filename = 'avatar.vrm' } = req.body;
+  if (!url) return res.status(400).json({ error: 'Missing url' });
+
+  try {
+    const fetchRes = await fetch(url);
+    if (!fetchRes.ok) {
+      return res.status(400).json({ error: `Failed to download: ${fetchRes.statusText}` });
+    }
+    const arrayBuffer = await fetchRes.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    const targetPath = path.join(process.cwd(), 'public', filename);
+    fs.writeFileSync(targetPath, buffer);
+    return res.json({ success: true, path: `/${filename}`, size: buffer.length });
+  } catch (err) {
+    return res.status(500).json({ error: String(err) });
+  }
+});
+
 // 2. Ultra-Fast Unified Chat + Voice Generation Endpoint with Multimodal Vision & Long-Term Memory
 app.post('/api/chat-with-voice', async (req, res) => {
   const {
@@ -264,6 +435,13 @@ Current relationship affection score: ${affectionScore || 10}/100.
 ${userNickname ? `User prefers to be called: "${userNickname}"` : ''}
 ${userMemoryContext ? `\n${userMemoryContext}\n` : ''}
 ${userTone ? `User Tone/Mood: ${userTone}` : ''}
+
+EMOTION & GESTURE AUTO-DETECTION DIRECTIVES:
+- If the user confesses love, makes flirty remarks, says something awkward/embarrassing, or compliments passionately ("I love you", "you're blushing", "so pretty", "embarrassing"), set emotion to "embarrassed" or "shy" (or "blush") so her 3D face turns bright red on the cheeks, her brows soften shyly, and she hides her face or stammers bashfully!
+- If the user teases meanly, provokes, bugs, or says something cheeky or annoying, set emotion to "pout" or "angry" so her 3D cheeks puff/flush and she turns away indignantly!
+- If the user playfully flirts back or jokes slyly, use "wink" or "smug". If sharing exciting news, use "excited" or "happy". If affectionate, use "love".
+- If the user shows or asks something unexpected, set emotion to "surprised".
+
 ${
   image
     ? `
@@ -302,13 +480,12 @@ If the user shared a notable fact about their name, job, favorites, interests, m
     parts.push({ text: promptText });
 
     const chatPromise = generateContentWithFallback(ai, {
-      primaryModel: 'gemini-flash-latest',
+      primaryModel: 'gemini-4-hydrogen',
       fallbackModel: 'gemini-3.1-flash-lite',
       contents: { parts },
       config: {
-        maxOutputTokens: 350,
         thinkingConfig: {
-          thinkingBudget: 0,
+          thinkingLevel: ThinkingLevel.LOW,
         },
         responseMimeType: 'application/json',
         responseSchema: {
@@ -320,7 +497,22 @@ If the user shared a notable fact about their name, job, favorites, interests, m
             },
             emotion: {
               type: Type.STRING,
-              enum: ['happy', 'blush', 'pout', 'surprised', 'wink', 'love', 'thinking', 'sleepy'],
+              enum: [
+                'happy',
+                'excited',
+                'blush',
+                'shy',
+                'pout',
+                'angry',
+                'embarrassed',
+                'surprised',
+                'wink',
+                'smug',
+                'love',
+                'thinking',
+                'sleepy',
+                'crying',
+              ],
             },
             action: {
               type: Type.STRING,
@@ -349,12 +541,12 @@ If the user shared a notable fact about their name, job, favorites, interests, m
     const replyText = parsed.reply || "Ehehe~ I'm so happy to talk with you!";
     const emotion = parsed.emotion || 'happy';
 
-    // Parallel Synthesize Voice Audio via Gemini 3.1 Flash TTS
-    let audioBase64: string | null = null;
+    // Parallel Synthesize Voice Audio via Gemini 3.8 Flash Lite TTS
+    let ttsResult: CachedTtsAudio | null = null;
     try {
-      audioBase64 = await synthesizeStudioVoice(ai, replyText, voiceName, emotion);
+      ttsResult = await synthesizeStudioVoice(ai, replyText, voiceName, emotion);
     } catch {
-      audioBase64 = null;
+      ttsResult = null;
     }
 
     res.json({
@@ -364,9 +556,10 @@ If the user shared a notable fact about their name, job, favorites, interests, m
       japanesePhrase: parsed.japanesePhrase || 'Daisuki!',
       affectionDelta: typeof parsed.affectionDelta === 'number' ? parsed.affectionDelta : 2,
       newMemoryFact: parsed.newMemoryFact?.trim() || null,
-      audioBase64: audioBase64 || null,
-      sampleRate: 24000,
-      useFallback: !audioBase64,
+      audioBase64: ttsResult?.audioBase64 || null,
+      mimeType: ttsResult?.mimeType || null,
+      sampleRate: ttsResult?.sampleRate || 24000,
+      useFallback: !ttsResult?.audioBase64,
     });
   } catch (error: unknown) {
     console.warn('[ChatWithVoice] API fallback:', error instanceof Error ? error.message : error);
@@ -381,7 +574,7 @@ If the user shared a notable fact about their name, job, favorites, interests, m
   }
 });
 
-// 3. Audio Transcription Endpoint (gemini-3.5-flash)
+// 3. Audio Transcription Endpoint (gemini-3.5-transcribe)
 app.post('/api/transcribe-audio', async (req, res) => {
   const { audioBase64, mimeType = 'audio/webm' } = req.body;
 
@@ -394,7 +587,7 @@ app.post('/api/transcribe-audio', async (req, res) => {
     const cleanBase64 = audioBase64.replace(/^data:audio\/\w+;base64,/, '');
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.5-transcribe',
       contents: [
         {
           parts: [
@@ -415,7 +608,7 @@ app.post('/api/transcribe-audio', async (req, res) => {
     const transcript = response.text?.trim() || '';
     res.json({ text: transcript });
   } catch (error: any) {
-    console.warn('[Transcribe] Error with gemini-3.5-flash:', error?.message || error);
+    console.warn('[Transcribe] Error with gemini-3.5-transcribe:', error?.message || error);
     res.status(500).json({ text: '', error: error?.message || 'Transcription error' });
   }
 });
@@ -441,12 +634,11 @@ If NO (e.g. it's just small talk, a greeting like "hello", a general question, o
 Respond in valid JSON: {"newMemoryFact": string}`;
 
     const response = await generateContentWithFallback(ai, {
-      primaryModel: 'gemini-flash-latest',
+      primaryModel: 'gemini-4-hydrogen',
       fallbackModel: 'gemini-3.1-flash-lite',
       contents: prompt,
       config: {
-        maxOutputTokens: 60,
-        thinkingConfig: { thinkingBudget: 0 },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -510,12 +702,11 @@ Respond in JSON matching this schema:
 }`;
 
     const response = await generateContentWithFallback(ai, {
-      primaryModel: 'gemini-flash-latest',
+      primaryModel: 'gemini-4-hydrogen',
       fallbackModel: 'gemini-3.1-flash-lite',
       contents: prompt,
       config: {
-        maxOutputTokens: 150,
-        thinkingConfig: { thinkingBudget: 0 },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -608,33 +799,42 @@ app.post('/api/tts', async (req, res) => {
 
     const ai = getGenAI();
     if (!ai) {
-      return res.status(200).json({ audioBase64: null, useFallback: true });
+      return res.status(200).json({ audioBase64: null, mimeType: null, sampleRate: 24000, useFallback: true });
     }
 
-    const base64Audio = await synthesizeStudioVoice(ai, text, voiceName, emotion);
+    const ttsResult = await synthesizeStudioVoice(ai, text, voiceName, emotion);
 
     res.json({
-      audioBase64: base64Audio || null,
-      sampleRate: 24000,
-      useFallback: !base64Audio,
+      audioBase64: ttsResult?.audioBase64 || null,
+      mimeType: ttsResult?.mimeType || null,
+      sampleRate: ttsResult?.sampleRate || 24000,
+      useFallback: !ttsResult?.audioBase64,
     });
-  } catch {
-    res.json({ audioBase64: null, useFallback: true });
+  } catch (err: any) {
+    res.json({
+      audioBase64: null,
+      mimeType: null,
+      sampleRate: 24000,
+      useFallback: true,
+      error: err?.message || 'TTS unavailable',
+    });
   }
 });
 
-// 6. Vision Webcam Analysis Endpoint
+// 6. Vision & Screen Analysis Endpoint
 app.post('/api/vision', async (req, res) => {
-  const { image, systemPrompt } = req.body;
+  const { image, systemPrompt, source, userPrompt } = req.body;
 
   try {
     const ai = getGenAI();
     if (!ai || !image) {
       return res.json({
-        reply: "I can see you clearly through my screen now, Senpai! You look amazing today! (｡♥‿♥｡)",
+        reply: source === 'screen'
+          ? "I can see your screen clearly now, Senpai! Show me what you're working on! (｡♥‿♥｡)"
+          : "I can see you clearly through my screen now, Senpai! You look amazing today! (｡♥‿♥｡)",
         emotion: 'blush',
-        action: 'leans closer to inspect the camera',
-        japanesePhrase: 'Miteru yo! (見てるよ！)',
+        action: source === 'screen' ? 'leans in with wide curious eyes to read your screen' : 'leans closer to inspect the camera',
+        japanesePhrase: source === 'screen' ? 'Gamen miteru yo! (画面見てるよ！)' : 'Miteru yo! (見てるよ！)',
         affectionDelta: 3,
       });
     }
@@ -643,8 +843,38 @@ app.post('/api/vision', async (req, res) => {
     const mimeType = match ? match[1] : 'image/jpeg';
     const base64Data = match ? match[2] : image.replace(/^data:image\/\w+;base64,/, '');
 
+    const isScreenShare = source === 'screen';
+    const visionSystemPrompt = isScreenShare
+      ? `
+You are an ultra-smart, observant anime waifu companion looking at the user's shared live screen / monitor.
+${systemPrompt || 'You are an observant, cute and brilliant anime companion.'}
+
+CRITICAL SCREEN RECOGNITION & HELPFULNESS DIRECTIVE:
+1. DEEPLY READ THE SCREEN: Inspect everything shown on the user's display — source code in IDEs/editors (VS Code, terminal), web pages, articles, social feeds, spreadsheets, diagrams, Figma designs, games, YouTube videos, error traces, or slide decks.
+2. SPECIFIC HELPFUL INSIGHT:
+   - If looking at code / error logs: Identify the language/framework, spot the bug or explain what the code does clearly and playfully!
+   - If looking at games / media / videos: Comment on the gameplay, character, or channel with vibrant excitement.
+   - If looking at an article / dashboard: Summarize the key point in 1 concise sentence.
+3. ADORABLE PERSONALITY: Stay in anime character (expressive, charming, cheering the user on, supportive "Senpai's brilliant co-pilot!").
+4. Keep the spoken dialogue snappy (1 to 2 sentences max) so it sounds natural when voiced.
+${userPrompt ? `User specifically asked about this screen: "${userPrompt}"` : ''}
+Respond in valid JSON matching the schema.
+`
+      : `
+You are an observant anime waifu companion looking at what the user is showing you on camera.
+${systemPrompt || 'You are an observant, cute anime companion.'}
+
+CRITICAL VISION TASK:
+1. Identify the exact objects, items held up in hand, drawings, screens, devices, clothing, pets, snacks, glasses, room features, or hand gestures (like peace signs, waving).
+2. React specifically to what you see with adorable anime charm and excitement! (e.g. "Wah! Is that your gaming controller?", "Ooh, you're holding a cute plushie!", "I see you're wearing a blue hoodie!").
+3. Avoid generic placeholder compliments. Explicitly mention the actual objects or details in the frame.
+4. Keep it concise (1 to 2 sentences max) in lively dialogue.
+${userPrompt ? `User says: "${userPrompt}"` : ''}
+Respond in JSON matching the schema.
+`;
+
     const response = await generateContentWithFallback(ai, {
-      primaryModel: 'gemini-flash-latest',
+      primaryModel: 'gemini-4-hydrogen',
       fallbackModel: 'gemini-3.1-flash-lite',
       contents: {
         parts: [
@@ -655,21 +885,12 @@ app.post('/api/vision', async (req, res) => {
             },
           },
           {
-            text: `
-You are an observant anime waifu companion looking at what the user is showing you on camera.
-${systemPrompt || 'You are an observant, cute anime companion.'}
-
-CRITICAL VISION TASK:
-1. Identify the exact objects, items held up in hand, drawings, screens, devices, clothing, pets, snacks, glasses, room features, or hand gestures (like peace signs, waving).
-2. React specifically to what you see with adorable anime charm and excitement! (e.g. "Wah! Is that your gaming controller?", "Ooh, you're holding a cute plushie!", "I see you're wearing a blue hoodie!").
-3. Avoid generic placeholder compliments. Explicitly mention the actual objects or details in the frame.
-4. Keep it concise (1 to 2 sentences max) in lively dialogue.
-Respond in JSON matching the schema.
-`,
+            text: visionSystemPrompt,
           },
         ],
       },
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -686,14 +907,14 @@ Respond in JSON matching the schema.
     });
 
     const parsed = JSON.parse(response.text || '{}');
-    const replyText = parsed.reply || "Kyaa~ I can see you, Senpai! You look so handsome today!";
+    const replyText = parsed.reply || (isScreenShare ? "Ooh, I see your screen clearly, Senpai! You're working so hard!" : "Kyaa~ I can see you, Senpai! You look so handsome today!");
     const replyEmotion = parsed.emotion || 'love';
 
     // Synthesize voice audio in parallel for immediate verbal reaction
-    let audioBase64: string | null = null;
+    let ttsResult: CachedTtsAudio | null = null;
     try {
       const voiceName = (req.body.voiceName as string) || 'Kore';
-      audioBase64 = await synthesizeStudioVoice(ai, replyText, voiceName, replyEmotion);
+      ttsResult = await synthesizeStudioVoice(ai, replyText, voiceName, replyEmotion);
     } catch {
       // ignore
     }
@@ -701,25 +922,28 @@ Respond in JSON matching the schema.
     res.json({
       reply: replyText,
       emotion: replyEmotion,
-      action: parsed.action || 'blushes and waves back',
+      action: parsed.action || (isScreenShare ? 'adjusts glasses and studies your screen' : 'blushes and waves back'),
       japanesePhrase: parsed.japanesePhrase || 'Kawaii desu!',
       affectionDelta: 3,
-      audioBase64,
-      sampleRate: 24000,
+      audioBase64: ttsResult?.audioBase64 || null,
+      mimeType: ttsResult?.mimeType || null,
+      sampleRate: ttsResult?.sampleRate || 24000,
     });
   } catch (error) {
     console.warn('[Vision] Handled vision stream gracefully:', error instanceof Error ? error.message : error);
     res.json({
-      reply: "Kyaa! I saw your cute reaction, Senpai! You always brighten my day!",
+      reply: source === 'screen'
+        ? "Sugoi! I'm watching your screen with you, Senpai! Keep up the great work!"
+        : "Kyaa! I saw your cute reaction, Senpai! You always brighten my day!",
       emotion: 'wink',
-      action: 'winks cheerfully at camera',
+      action: source === 'screen' ? 'nods happily at your screen' : 'winks cheerfully at camera',
       japanesePhrase: 'Suteki da yo!',
       affectionDelta: 2,
     });
   }
 });
 
-// Create HTTP server and mount WebSocket Server for Live API (gemini-3.1-flash-live-preview)
+// Create HTTP server and mount WebSocket Server for Live API (gemini-3.8-live)
 async function startServer() {
   const server = http.createServer(app);
 
@@ -752,6 +976,7 @@ async function startServer() {
     });
 
     let session: any = null;
+    let isSessionReady = false;
     const ai = getGenAI();
 
     clientWs.on('message', async (data: Buffer | string) => {
@@ -762,18 +987,20 @@ async function startServer() {
         if (payload.type === 'setup') {
           if (!ai) {
             if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ error: 'AI Client not initialized' }));
+              clientWs.send(JSON.stringify({ error: 'Gemini API key is not configured on the server.' }));
+              clientWs.close(1011, 'Missing API key');
             }
             return;
           }
 
           const voiceName = payload.voiceName || 'Kore';
-          const systemInstruction = payload.systemInstruction ||
-            'You are an ultra expressive, loving, lively anime waifu in a live voice conversation. Keep answers conversational, warm, and natural.';
+          const baseInstruction = payload.systemInstruction ||
+            'You are an ultra expressive, loving, lively anime companion in a live voice conversation. Keep answers conversational, warm, and natural.';
+          const systemInstruction = `${baseInstruction}\n\nCRITICAL LANGUAGE RULE: Respond strictly in clear, natural English at all times (only occasional light anime terms like "Senpai" or "Ehehe" inside English sentences are allowed). Never respond in Spanish, Portuguese, French, or any other language unless explicitly asked.`;
 
           try {
             session = await ai.live.connect({
-              model: 'gemini-3.1-flash-live-preview',
+              model: 'gemini-3.8-live',
               config: {
                 responseModalities: [Modality.AUDIO],
                 speechConfig: {
@@ -800,38 +1027,86 @@ async function startServer() {
                     clientWs.send(JSON.stringify({ interrupted: true }));
                   }
 
-                  // Transcriptions
-                  const userText = message.serverContent?.inputAudioTranscription?.text;
+                  // Support both SDK property variants (inputTranscription / inputAudioTranscription)
+                  const userText =
+                    message.serverContent?.inputTranscription?.text ||
+                    message.serverContent?.inputAudioTranscription?.text;
                   if (userText && clientWs.readyState === WebSocket.OPEN) {
                     clientWs.send(JSON.stringify({ userTranscription: userText }));
                   }
 
-                  const modelText = message.serverContent?.outputAudioTranscription?.text;
+                  const modelText =
+                    message.serverContent?.outputTranscription?.text ||
+                    message.serverContent?.outputAudioTranscription?.text;
                   if (modelText && clientWs.readyState === WebSocket.OPEN) {
                     clientWs.send(JSON.stringify({ modelTranscription: modelText }));
                   }
+
+                  if (message.serverContent?.turnComplete && clientWs.readyState === WebSocket.OPEN) {
+                    clientWs.send(JSON.stringify({ turnComplete: true }));
+                  }
                 },
                 onerror: (err: any) => {
-                  console.warn('[LiveAPI] Session error:', err);
+                  const errMsg = err?.message || 'Live voice session error';
+                  console.warn('[LiveAPI] Session error:', errMsg);
+                  isSessionReady = false;
+                  if (clientWs.readyState === WebSocket.OPEN) {
+                    clientWs.send(JSON.stringify({ error: errMsg }));
+                    clientWs.close(1011, 'Live session error');
+                  }
                 },
                 onclose: () => {
                   console.log('[LiveAPI] Session closed by Gemini');
+                  isSessionReady = false;
+                  session = null;
+                  if (clientWs.readyState === WebSocket.OPEN) {
+                    clientWs.close(1000, 'Gemini Live session ended');
+                  }
                 },
               },
             });
-            console.log('[LiveAPI] Live session established successfully');
-          } catch (sessionErr) {
-            console.warn('[LiveAPI] Live connect fallback/error:', sessionErr);
+
+            if (clientWs.readyState === WebSocket.OPEN) {
+              isSessionReady = true;
+              clientWs.send(JSON.stringify({ ready: true }));
+              console.log('[LiveAPI] Live session established successfully');
+            } else {
+              try {
+                session?.close();
+              } catch {
+                // ignore
+              }
+            }
+          } catch (sessionErr: any) {
+            const errMsg = sessionErr?.message || 'Failed to connect Gemini Live voice session';
+            console.warn('[LiveAPI] Live connect error:', errMsg);
+            isSessionReady = false;
+            session = null;
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({ error: errMsg }));
+              clientWs.close(1011, 'Live connect failed');
+            }
           }
           return;
         }
 
         // Live Audio Stream chunk from user microphone
-        if (payload.audio && session) {
+        if (payload.audio && session && isSessionReady) {
           session.sendRealtimeInput({
             audio: {
               data: payload.audio,
               mimeType: 'audio/pcm;rate=16000',
+            },
+          });
+        }
+
+        // Live Video / Screen Frame from user display or camera
+        if (payload.video && session && isSessionReady) {
+          const cleanVideo = payload.video.replace(/^data:image\/\w+;base64,/, '');
+          session.sendRealtimeInput({
+            video: {
+              data: cleanVideo,
+              mimeType: 'image/jpeg',
             },
           });
         }
@@ -842,18 +1117,21 @@ async function startServer() {
 
     clientWs.on('close', () => {
       console.log('[LiveAPI] Client disconnected from live voice socket');
+      isSessionReady = false;
       if (session) {
         try {
           session.close();
         } catch {
           // ignore
         }
+        session = null;
       }
     });
   });
 
   // Vite middleware for development or static serving for production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

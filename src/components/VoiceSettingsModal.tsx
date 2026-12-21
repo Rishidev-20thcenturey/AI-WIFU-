@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Volume2, Mic, Sparkles, Radio, Check, Play, Sliders, Waves, Key, ShieldCheck } from 'lucide-react';
+import { X, Volume2, Mic, Sparkles, Radio, Check, Play, Sliders, Waves } from 'lucide-react';
 import { CharacterPreset, VoiceSettings } from '../types';
 import { audioEngine } from '../services/audioEngine';
 import { requestGeminiTTS } from '../services/geminiService';
@@ -17,39 +17,46 @@ interface VoiceSettingsModalProps {
 
 const PREBUILT_VOICES = [
   {
-    id: 'Kore',
-    name: 'Kore (コエ)',
-    description: 'Sweet, bright, and charming anime idol tone. Highly expressive.',
-    vibe: 'Idol / Sweet',
-    previewText: 'Master! I am always here to keep you company inside your capsule!',
-  },
-  {
     id: 'Aoede',
-    name: 'Aoede (アオエデ)',
-    description: 'Gentle, soothing, elegant, and melodic. Perfect for calm conversations.',
-    vibe: 'Mature / Gentle',
-    previewText: 'Welcome home. May your heart find peaceful warmth with me today.',
+    name: 'Aoede (アオエデ) - Yukiko',
+    description: 'Angelic, celestial, gentle, and ethereal shrine maiden voice. Heavenly soothing tone.',
+    vibe: 'Angelic Shrine Maiden',
+    previewText: 'Welcome home, Senpai-san. May the sacred winds bring quiet warmth and celestial peace to your heart.',
   },
   {
     id: 'Zephyr',
-    name: 'Zephyr (ゼファー)',
-    description: 'Energetic, sassy, playful, and sharp tsundere personality.',
-    vibe: 'Tsundere / Peppy',
-    previewText: "H-Hmph! It is not like I was waiting for you or anything, baka!",
+    name: 'Zephyr (ゼファー) - Kira',
+    description: 'Feisty, sharp, playful tsundere catgirl voice with high-presence anime bite.',
+    vibe: 'Tsundere Catgirl',
+    previewText: "H-Hmph! It is not like I was waiting for you or anything, b-baka!",
   },
   {
-    id: 'Puck',
-    name: 'Puck (パック)',
-    description: 'Bubbly, youthful, cheerful kouhai friend vibe.',
-    vibe: 'Bubbly Kouhai',
-    previewText: 'Senpai! Look at me! Let us have the most wonderful time today!',
+    id: 'Kore',
+    name: 'Kore (コエ) - Sybran',
+    description: 'Vibrant, sweet, bright holographic idol tone. Sparkly and musical.',
+    vibe: 'Hologram Idol',
+    previewText: 'Master! I am always here to play music and dance inside your capsule!',
   },
   {
     id: 'Fenrir',
-    name: 'Fenrir (フェンリル)',
-    description: 'Composed, deep, calm, and reassuring tone.',
-    vibe: 'Cool / Calm',
-    previewText: 'Systems nominal. I am standing by for your instructions.',
+    name: 'Fenrir (フェンリル) - Mai',
+    description: 'Composed, elegant, mature, and playfully teasing senior actress tone.',
+    vibe: 'Mature Kuudere',
+    previewText: "Senpai, don't look away. You were thinking something indecent again, weren't you?",
+  },
+  {
+    id: 'Leda',
+    name: 'Leda (レダ) - Aoi',
+    description: 'Crisp, cheerful, devoted cyber maid cadence with bright anime clarity.',
+    vibe: 'Devoted Cyber Maid',
+    previewText: 'Welcome back, Master! Aoi is fully charged and ready to assist you today!',
+  },
+  {
+    id: 'Puck',
+    name: 'Puck (パック) - Sakura',
+    description: 'Bubbly, youthful, sweet, and giggly childhood friend tone.',
+    vibe: 'Sweet Kouhai',
+    previewText: 'Senpai~! Look look, I learned a new recipe today! Want to taste test with me?',
   },
 ];
 
@@ -63,25 +70,6 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({
   onToggleLiveVoiceCall,
 }) => {
   const [isPlayingPreview, setIsPlayingPreview] = useState<string | null>(null);
-  const [apiKeyInput, setApiKeyInput] = useState<string>('');
-  const [isKeySaved, setIsKeySaved] = useState<boolean>(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem('GEMINI_USER_API_KEY') || '';
-    setApiKeyInput(saved);
-    setIsKeySaved(Boolean(saved));
-  }, [isOpen]);
-
-  const handleSaveApiKey = () => {
-    const trimmed = apiKeyInput.trim();
-    if (trimmed) {
-      localStorage.setItem('GEMINI_USER_API_KEY', trimmed);
-      setIsKeySaved(true);
-    } else {
-      localStorage.removeItem('GEMINI_USER_API_KEY');
-      setIsKeySaved(false);
-    }
-  };
 
   const handleTestVoice = async (voiceId: string, previewText: string) => {
     setIsPlayingPreview(voiceId);
@@ -90,7 +78,7 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({
     try {
       const res = await requestGeminiTTS(previewText, voiceId, 'happy');
       if (res.audioBase64) {
-        const buffer = await audioEngine.decodeBase64ToBuffer(res.audioBase64, res.sampleRate);
+        const buffer = await audioEngine.decodeBase64ToBuffer(res.audioBase64, res.sampleRate, res.mimeType);
         if (buffer) {
           audioEngine.playAudioBuffer(
             buffer,
@@ -120,13 +108,13 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({
     <AnimatePresence>
       <div
         id="voice-settings-modal"
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+        className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 lg:p-6 bg-black/80 backdrop-blur-md"
       >
         <motion.div
           initial={{ opacity: 0, scale: 0.94, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 15 }}
-          className="relative w-full max-w-xl cyber-panel-glow border-cyan-500/40 rounded-3xl p-6 text-white shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+          className="relative w-full max-w-xl lg:max-w-2xl cyber-panel-glow border-cyan-500/40 rounded-2xl sm:rounded-3xl p-4 sm:p-6 text-white shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-cyan-500/20 pb-4 mb-5">
@@ -155,50 +143,11 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({
           </div>
 
           <div className="overflow-y-auto pr-1 space-y-6 scrollbar-thin">
-            {/* Custom Gemini API Key Card for Netlify & Mobile */}
-            <div className="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-500/30 space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold uppercase tracking-wider text-cyan-200 flex items-center gap-1.5 font-mono">
-                  <Key className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Google Gemini API Key (Netlify & Mobile)</span>
-                </label>
-                {isKeySaved ? (
-                  <span className="flex items-center gap-1 text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                    <ShieldCheck className="w-3 h-3" />
-                    Key Active
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-mono text-cyan-300/40">
-                    Using Host Default
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-cyan-200/60 font-mono">
-                If you export to Netlify or run on mobile, paste your free Gemini API key here so she can speak and reason directly from your browser!
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder="Paste AI Studio API Key (AIzaSy...)"
-                  className="flex-1 bg-black/60 border border-cyan-500/30 rounded-xl px-3.5 py-2 text-xs text-cyan-100 placeholder-cyan-500/30 focus:outline-none focus:border-cyan-400 font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveApiKey}
-                  className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-black font-bold rounded-xl text-xs transition active:scale-95 cursor-pointer font-mono shadow-[0_0_10px_rgba(6,182,212,0.5)]"
-                >
-                  {isKeySaved ? 'Updated' : 'Save Key'}
-                </button>
-              </div>
-            </div>
-
             {/* Real-time Hands-Free Call Mode Banner */}
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/40 via-blue-950/30 to-purple-950/40 border border-cyan-500/30 flex items-center justify-between gap-4">
+            <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/40 via-blue-950/30 to-purple-950/40 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`p-3 rounded-2xl border ${
+                  className={`p-3 rounded-2xl border shrink-0 ${
                     isLiveVoiceCallActive
                       ? 'bg-cyan-500 text-black border-cyan-300 shadow-[0_0_15px_#22d3ee]'
                       : 'bg-white/5 text-white/70 border-white/10'
@@ -207,7 +156,7 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({
                   <Radio className={`w-5 h-5 ${isLiveVoiceCallActive ? 'animate-pulse' : ''}`} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-white flex flex-wrap items-center gap-2">
                     <span>Hands-Free Real-Time Voice Call</span>
                     {isLiveVoiceCallActive && (
                       <span className="text-[10px] font-mono px-2 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/30 animate-pulse">
@@ -222,7 +171,7 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({
               </div>
               <button
                 onClick={onToggleLiveVoiceCall}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer active:scale-95 whitespace-nowrap ${
+                className={`px-4 py-2.5 sm:py-2 rounded-xl text-xs font-bold transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
                   isLiveVoiceCallActive
                     ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-lg'
                     : 'bg-cyan-400 hover:bg-cyan-300 text-black shadow-lg shadow-cyan-500/20'

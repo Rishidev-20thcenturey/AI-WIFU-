@@ -38,6 +38,7 @@ export const MemoryCoreModal: React.FC<MemoryCoreModalProps> = ({
   const [newFactText, setNewFactText] = useState('');
   const [newFactCategory, setNewFactCategory] = useState<MemoryCategory>('interest');
   const [isSavedNotice, setIsSavedNotice] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   if (!isOpen) return null;
 
@@ -70,10 +71,9 @@ export const MemoryCoreModal: React.FC<MemoryCoreModalProps> = ({
   };
 
   const handleClearAll = () => {
-    if (window.confirm(`Clear all long-term memories remembered by ${character.name}?`)) {
-      memoryEngine.clearAllMemories();
-      onUpdateMemoryProfile(memoryEngine.getProfile());
-    }
+    memoryEngine.clearAllMemories();
+    onUpdateMemoryProfile(memoryEngine.getProfile());
+    setConfirmClearAll(false);
   };
 
   const getCategoryBadge = (cat: MemoryCategory) => {
@@ -94,7 +94,7 @@ export const MemoryCoreModal: React.FC<MemoryCoreModalProps> = ({
   return (
     <div
       id="memory-core-modal"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 lg:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <motion.div
@@ -102,7 +102,7 @@ export const MemoryCoreModal: React.FC<MemoryCoreModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl cyber-panel-glow border-cyan-500/40 rounded-3xl p-5 sm:p-6 shadow-2xl text-white max-h-[90vh] overflow-y-auto flex flex-col gap-5"
+        className="w-full max-w-xl lg:max-w-2xl cyber-panel-glow border-cyan-500/40 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto flex flex-col gap-5"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-cyan-500/20">
@@ -226,21 +226,38 @@ export const MemoryCoreModal: React.FC<MemoryCoreModalProps> = ({
               Long-Term Memories ({memoryProfile.memories.length})
             </label>
             {memoryProfile.memories.length > 0 && (
-              <button
-                onClick={handleClearAll}
-                className="text-[10px] text-red-400/80 hover:text-red-300 font-mono underline transition cursor-pointer"
-              >
-                Clear All Memories
-              </button>
+              confirmClearAll ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleClearAll}
+                    className="px-2.5 py-1 rounded-lg bg-red-500 hover:bg-red-400 text-white text-[10px] font-mono font-bold transition cursor-pointer"
+                  >
+                    Confirm Clear
+                  </button>
+                  <button
+                    onClick={() => setConfirmClearAll(false)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/70 text-[10px] font-mono transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmClearAll(true)}
+                  className="text-[10px] text-red-400/80 hover:text-red-300 font-mono underline transition cursor-pointer"
+                >
+                  Clear All Memories
+                </button>
+              )
             )}
           </div>
 
           {/* Add Manual Memory Form */}
-          <form onSubmit={handleAddMemory} className="flex gap-2">
+          <form onSubmit={handleAddMemory} className="flex flex-col sm:flex-row gap-2">
             <select
               value={newFactCategory}
               onChange={(e) => setNewFactCategory(e.target.value as MemoryCategory)}
-              className="bg-black/50 border border-white/15 rounded-xl px-2 py-2 text-xs text-cyan-300 focus:outline-none focus:border-cyan-400"
+              className="bg-black/50 border border-white/15 rounded-xl px-2.5 py-2 text-base sm:text-xs text-cyan-300 focus:outline-none focus:border-cyan-400"
             >
               <option value="interest">Interest</option>
               <option value="preference">Preference</option>
@@ -249,21 +266,23 @@ export const MemoryCoreModal: React.FC<MemoryCoreModalProps> = ({
               <option value="custom">Custom</option>
             </select>
 
-            <input
-              type="text"
-              value={newFactText}
-              onChange={(e) => setNewFactText(e.target.value)}
-              placeholder="Add fact: e.g. 'I work late hours', 'Favorite anime is Steins;Gate'..."
-              className="flex-1 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 transition"
-            />
+            <div className="flex flex-1 gap-2 min-w-0">
+              <input
+                type="text"
+                value={newFactText}
+                onChange={(e) => setNewFactText(e.target.value)}
+                placeholder="Add fact: e.g. 'I work late hours'..."
+                className="flex-1 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-base sm:text-xs text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 transition min-w-0"
+              />
 
-            <button
-              type="submit"
-              disabled={!newFactText.trim()}
-              className="px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-black font-bold text-xs flex items-center justify-center transition cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
+              <button
+                type="submit"
+                disabled={!newFactText.trim()}
+                className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-black font-bold text-xs flex items-center justify-center transition cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
           </form>
 
           {/* Memory List */}

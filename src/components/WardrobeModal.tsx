@@ -76,7 +76,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   return (
     <div
       id="wardrobe-modal-backdrop"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 lg:p-6 overflow-y-auto"
       onClick={onClose}
     >
       <motion.div
@@ -84,7 +84,7 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.94, y: 15 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-[#0a0a0a]/95 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 shadow-2xl text-[#e5e5e5] my-8 max-h-[88vh] overflow-y-auto"
+        className="w-full max-w-2xl lg:max-w-3xl bg-[#0a0a0a]/95 backdrop-blur-2xl border border-white/10 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl text-[#e5e5e5] my-auto max-h-[90dvh] overflow-y-auto"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-6">
@@ -258,7 +258,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                     />
                   </div>
                 ) : (
-                  <div className={`w-14 h-14 rounded-xl flex-shrink-0 border border-white/20 bg-gradient-to-br ${bg.bgGradient} flex items-center justify-center text-white/40`}>
+                  <div
+                    className={`w-14 h-14 rounded-xl flex-shrink-0 border border-white/20 flex items-center justify-center ${
+                      bg.pattern === 'dot-matrix'
+                        ? 'studio-dot-grid text-slate-400'
+                        : `bg-gradient-to-br ${bg.bgGradient} text-white/40`
+                    }`}
+                  >
                     <ImageIcon className="w-5 h-5" />
                   </div>
                 )}

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChatMessage, EmotionType } from '../types';
-import { Sparkles, MessageCircle, Volume2, Mic, Radio, Waves, Sliders } from 'lucide-react';
+import { Sparkles, MessageCircle, Volume2, Mic, Radio, Waves, Sliders, Heart } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { audioEngine } from '../services/audioEngine';
+import { liveReactionEngine, LiveReactionEvent } from '../services/liveReactionEngine';
 
 interface ChatHUDProps {
   lastMessage: ChatMessage | null;
@@ -21,6 +22,7 @@ interface ChatHUDProps {
   onToggleLiveVoiceCall?: () => void;
   onOpenVoiceSettings?: () => void;
   activeVoiceName?: string;
+  isLightStudio?: boolean;
 }
 
 function formatCallDuration(seconds: number = 0): string {
@@ -51,10 +53,34 @@ export const ChatHUD: React.FC<ChatHUDProps> = ({
   onToggleLiveVoiceCall,
   onOpenVoiceSettings,
   activeVoiceName = 'Kore',
+  isLightStudio = false,
 }) => {
   const [audioLevels, setAudioLevels] = useState<number[]>([15, 25, 40, 60, 35, 20]);
   const [isSubtitleVisible, setIsSubtitleVisible] = useState<boolean>(true);
   const [lastMessageId, setLastMessageId] = useState<string | null>(null);
+  const [activeReaction, setActiveReaction] = useState<LiveReactionEvent | null>(null);
+  const reactionTimerRef = useRef<number | null>(null);
+
+  // Subscribe to real-time word-to-reaction events
+  useEffect(() => {
+    const unsubscribe = liveReactionEngine.subscribe((event) => {
+      setActiveReaction(event);
+      if (reactionTimerRef.current !== null) {
+        clearTimeout(reactionTimerRef.current);
+      }
+      reactionTimerRef.current = window.setTimeout(() => {
+        setActiveReaction((current) => (current?.id === event.id ? null : current));
+        reactionTimerRef.current = null;
+      }, 3000);
+    });
+    return () => {
+      unsubscribe();
+      if (reactionTimerRef.current !== null) {
+        clearTimeout(reactionTimerRef.current);
+        reactionTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // When a new message comes in, show subtitle and set auto-fade timeout
   useEffect(() => {
@@ -96,18 +122,27 @@ export const ChatHUD: React.FC<ChatHUDProps> = ({
     switch (emotion) {
       case 'love':
         return { label: 'Affection', color: 'text-pink-300' };
+      case 'shy':
+        return { label: 'Shy Blush', color: 'text-rose-300' };
       case 'blush':
-        return { label: 'Flustered', color: 'text-rose-300' };
+      case 'embarrassed':
+        return { label: 'Flustered', color: 'text-rose-400' };
       case 'pout':
+      case 'angry':
         return { label: 'Pout', color: 'text-amber-300' };
       case 'happy':
         return { label: 'Happy', color: 'text-emerald-300' };
+      case 'excited':
+        return { label: 'Excited', color: 'text-yellow-300' };
       case 'wink':
+      case 'smug':
         return { label: 'Playful', color: 'text-purple-300' };
       case 'surprised':
         return { label: 'Surprised', color: 'text-cyan-300' };
       case 'sleepy':
         return { label: 'Sleepy', color: 'text-blue-300' };
+      case 'crying':
+        return { label: 'Teary', color: 'text-sky-300' };
       default:
         return { label: 'Calm', color: 'text-white/60' };
     }
@@ -115,10 +150,120 @@ export const ChatHUD: React.FC<ChatHUDProps> = ({
 
   const badge = getEmotionBadge(lastMessage?.emotion);
 
+  if (isLightStudio) {
+    return (
+      <>
+        {/* Floating Speech Card: Centered compact card below header on mobile, upper-right spacious card on tablet/PC */}
+        <AnimatePresence>
+          {lastMessage && isSubtitleVisible && (
+            <motion.div
+              key={lastMessage.id}
+              initial={{ opacity: 0, y: -6, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.97 }}
+              transition={{ duration: 0.22 }}
+              className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] inset-x-3 mx-auto max-w-md sm:inset-x-auto sm:mx-0 sm:top-16 sm:right-6 sm:w-[320px] lg:top-20 lg:right-10 lg:w-[380px] xl:w-[420px] bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-[0_10px_30px_rgba(15,23,42,0.08)] rounded-2xl px-3.5 py-2.5 text-slate-700 z-20 pointer-events-auto"
+            >
+              <div className="flex items-start gap-2">
+                {lastMessage.image && (
+                  <img
+                    src={lastMessage.image}
+                    alt="Snapshot"
+                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 flex-shrink-0 mt-0.5"
+                  />
+                )}
+                <div className="flex-1 min-w-0 max-h-24 sm:max-h-36 lg:max-h-44 overflow-y-auto pr-1">
+                  <p className="text-xs sm:text-[13px] lg:text-sm text-slate-700 leading-relaxed">
+                    {lastMessage.text}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setIsSubtitleVisible(false)}
+                  title="Dismiss"
+                  className="text-slate-400 hover:text-slate-700 text-[11px] leading-none p-1 transition cursor-pointer shrink-0"
+                >
+                  ✕
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Bottom-Center Light Status Indicators (Above Mood Chip + Input Dock) */}
+        <div
+          id="chat-hud"
+          className="absolute inset-x-0 bottom-[calc(7.25rem+env(safe-area-inset-bottom))] sm:bottom-32 px-3 sm:px-6 max-w-md sm:max-w-lg lg:max-w-2xl mx-auto pointer-events-none flex flex-col items-center gap-2 z-20"
+        >
+          {isLiveVoiceCallActive && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              className="px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 text-slate-700 text-xs flex items-center gap-2 shadow-md pointer-events-auto"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-medium text-[11px]">Live Call</span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-600">
+                {formatCallDuration(liveCallDuration)}
+              </span>
+              <div className="flex items-end gap-0.5 h-2.5">
+                {audioLevels.map((h, i) => (
+                  <div
+                    key={i}
+                    style={{ height: `${isTalking || isListening ? h : 20}%` }}
+                    className="w-0.5 bg-slate-700 rounded-full transition-all duration-75"
+                  />
+                ))}
+              </div>
+            </motion.div>
+          )}
+
+          <AnimatePresence>
+            {activeReaction && (
+              <motion.div
+                key={activeReaction.id}
+                initial={{ opacity: 0, y: 6, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.95 }}
+                className="px-3 py-1 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-md flex items-center gap-1.5 pointer-events-auto"
+              >
+                <span className="text-sm">{activeReaction.badgeEmoji}</span>
+                <span className="text-xs font-medium text-slate-700">{activeReaction.badgeLabel}</span>
+                <span className="text-xs text-slate-500">{activeReaction.kaomoji}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {isListening && interimTranscript && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                className="px-3.5 py-1.5 bg-white/95 backdrop-blur-md border border-slate-200 text-slate-700 rounded-full text-xs flex items-center gap-2 shadow-md pointer-events-auto"
+              >
+                <Mic className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
+                <span className="truncate max-w-xs">"{interimTranscript}"</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {isThinking && (
+            <div className="px-3 py-1 bg-white/95 backdrop-blur-md border border-slate-200 text-slate-600 rounded-full text-xs flex items-center gap-1.5 shadow-sm pointer-events-auto">
+              <div className="w-1.5 h-1.5 rounded-full bg-slate-600 animate-ping" />
+              <span>Thinking...</span>
+            </div>
+          )}
+        </div>
+      </>
+    );
+  }
+
   return (
     <div
       id="chat-hud"
-      className="absolute inset-x-0 bottom-20 px-3 sm:px-6 max-w-lg mx-auto pointer-events-none flex flex-col items-center gap-2 z-20"
+      className="absolute inset-x-0 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:bottom-24 px-3 sm:px-6 max-w-md sm:max-w-xl lg:max-w-2xl mx-auto pointer-events-none flex flex-col items-center gap-2 z-20"
     >
       {/* Real-time Hands-Free Voice Call Status Pill */}
       {isLiveVoiceCallActive && (
@@ -146,6 +291,35 @@ export const ChatHUD: React.FC<ChatHUDProps> = ({
           </div>
         </motion.div>
       )}
+
+      {/* Real-time Word-Triggered Live Reaction Floating Banner */}
+      <AnimatePresence>
+        {activeReaction && (
+          <motion.div
+            key={activeReaction.id}
+            initial={{ opacity: 0, y: -10, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+            className="px-3.5 py-1.5 rounded-full backdrop-blur-xl bg-black/80 border shadow-2xl flex items-center gap-2 pointer-events-auto"
+            style={{ borderColor: `${activeReaction.color}66` }}
+          >
+            <span className="text-base animate-bounce">{activeReaction.badgeEmoji}</span>
+            <span className="text-xs font-semibold text-white tracking-wide">
+              {activeReaction.badgeLabel}
+            </span>
+            <span
+              className="text-xs font-mono font-bold px-1.5 py-0.5 rounded-md bg-white/10"
+              style={{ color: activeReaction.color }}
+            >
+              {activeReaction.kaomoji}
+            </span>
+            <span className="text-[10px] text-white/40 font-mono">
+              {activeReaction.source === 'user' ? '✨ auto-react' : '💬 companion'}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Live Speaking Subtitle / Speech Bubble (Compact, Auto-fading, Dismissible) */}
       <AnimatePresence>
