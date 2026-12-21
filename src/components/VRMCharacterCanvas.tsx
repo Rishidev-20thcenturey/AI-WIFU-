@@ -1930,11 +1930,15 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     targetCameraPosYRef.current = 0.02;
 
     // 3. Renderer (premultipliedAlpha: false prevents Android WebView alpha bleed-through on opaque body parts)
+    const isAndroidOverlayMode =
+      typeof window !== 'undefined' &&
+      (document.documentElement.classList.contains('android-overlay-transparent') ||
+        new URLSearchParams(window.location.search).get('overlay') === 'true');
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
       premultipliedAlpha: false,
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: !isSoftwareGl && !isAndroidOverlayMode,
+      powerPreference: isAndroidOverlayMode ? 'default' : 'high-performance',
     });
     renderer.setClearColor(0x000000, 0);
     renderer.setSize(width, height, false);
@@ -1943,12 +1947,14 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.opacity = '1';
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobileViewport ? 1.5 : 2)
+      isSoftwareGl || isAndroidOverlayMode
+        ? 1
+        : Math.min(window.devicePixelRatio, isMobileViewport ? 1.5 : 2)
     );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = !isSoftwareGl && !isAndroidOverlayMode;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     container.innerHTML = '';
@@ -2282,8 +2288,16 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       );
     };
 
+    const minFrameMs = isAndroidOverlayMode ? 33 : 0; // ~30 FPS in overlay keeps phone cool & prevents freeze
+    let lastRenderMs = 0;
+
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
+      if (minFrameMs > 0) {
+        const perfNow = performance.now();
+        if (perfNow - lastRenderMs < minFrameMs) return;
+        lastRenderMs = perfNow;
+      }
       const rawDelta = clockRef.current.getDelta();
       const dt = Math.min(rawDelta > 0 ? rawDelta : 0.016, 0.05);
       const time = clockRef.current.getElapsedTime();

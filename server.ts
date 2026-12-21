@@ -149,12 +149,12 @@ function detectAudioMimeFromBase64(base64Audio: string, declaredMime?: string): 
   return 'audio/pcm;rate=24000';
 }
 
-// Generate Speech Audio Buffer via Gemini 3.8 Flash Lite TTS with Caching & Rate-Limit Cooldown
+// Generate Speech Audio Buffer via Gemini 3.8 TTS (v1beta Interactions API -> complete 24kHz WAV)
 async function synthesizeStudioVoice(
   ai: GoogleGenAI,
   text: string,
   voiceName: string = 'Kore',
-  _emotion: string = 'happy'
+  emotion: string = 'happy'
 ): Promise<CachedTtsAudio | null> {
   const cleanSpokenText = cleanTextForSpeech(text);
   if (!cleanSpokenText || cleanSpokenText.length < 2) {
@@ -167,13 +167,27 @@ async function synthesizeStudioVoice(
     return ttsAudioCache.get(cacheKey)!;
   }
 
-  // 2. If currently in rate-limit cooldown, skip TTS call gracefully to allow smooth client speech synthesis
+  // 2. If currently in brief rate-limit cooldown, skip until cooldown expires
   if (Date.now() < ttsRateLimitCooldownUntil) {
     return null;
   }
 
   const validVoices = ['Kore', 'Aoede', 'Zephyr', 'Puck', 'Fenrir', 'Charon', 'Leda', 'Orus'];
   const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Kore';
+
+  const emotionStyleMap: Record<string, string> = {
+    happy: 'Warm, lively, natural young anime companion voice',
+    excited: 'Cheerful, bright, energetic anime companion voice',
+    shy: 'Soft, gentle, slightly bashful anime companion voice',
+    embarrassed: 'Flustered, cute, slightly breathless anime companion voice',
+    love: 'Affectionate, sweet, soft anime companion voice',
+    wink: 'Playful, teasing, warm anime companion voice',
+    pout: 'Lightly pouting, cute tsundere anime companion voice',
+    surprised: 'Expressive, surprised, lively anime companion voice',
+    thinking: 'Curious, thoughtful, gentle anime companion voice',
+    sad: 'Quiet, soft, comforting anime companion voice',
+  };
+  const speechStyle = emotionStyleMap[emotion] || 'Natural, warm, expressive young anime companion voice';
 
   const ttsModels = [
     'gemini-3.8-flash-lite-tts',
@@ -183,28 +197,37 @@ async function synthesizeStudioVoice(
   const errs: string[] = [];
   for (const ttsModel of ttsModels) {
     try {
-      const ttsResponse = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: ttsModel,
-        contents: [
+        input: [
           {
-            role: 'user',
-            parts: [{ text: cleanSpokenText }],
+            type: 'text',
+            text: cleanSpokenText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: speechStyle,
+              },
+            ],
           },
         ],
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: chosenVoice },
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: 'en-US',
+              voice: chosenVoice,
             },
-          },
+          ],
         },
+        store: false,
       });
 
-      const inlineData = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-      const base64Audio = inlineData?.data;
+      const base64Audio = interaction.output_audio?.data;
       if (base64Audio) {
-        const mimeType = detectAudioMimeFromBase64(base64Audio, inlineData?.mimeType);
+        const mimeType =
+          interaction.output_audio?.mime_type ||
+          detectAudioMimeFromBase64(base64Audio, 'audio/wav');
         const sampleRate = parseSampleRateFromMime(mimeType, 24000);
         const entry: CachedTtsAudio = { audioBase64: base64Audio, mimeType, sampleRate };
         if (ttsAudioCache.size > 100) {
@@ -225,14 +248,14 @@ async function synthesizeStudioVoice(
         errStr.includes('RESOURCE_EXHAUSTED');
 
       if (isRateLimit) {
-        ttsRateLimitCooldownUntil = Date.now() + 60000;
+        ttsRateLimitCooldownUntil = Date.now() + 15000;
       }
-      errs.push(`[${ttsModel}] ${errStr.slice(0, 140)}`);
+      errs.push(`[${ttsModel}] ${errStr.slice(0, 180)}`);
     }
   }
 
   if (errs.length > 0) {
-    console.warn('[TTS] Studio voice unavailable, using WebSpeech fallback:', errs.join(' | '));
+    console.warn('[TTS] Gemini Studio Voice error:', errs.join(' | '));
     throw new Error(errs.join(' | '));
   }
   return null;
@@ -586,28 +609,25 @@ app.post('/api/transcribe-audio', async (req, res) => {
       return res.status(400).json({ text: '', error: 'Missing audio data' });
     }
 
-    const cleanBase64 = audioBase64.replace(/^data:audio\/\w+;base64,/, '');
+    const cleanBase64 = audioBase64.replace(/^data:audio\/[\w.+-]+;base64,/, '');
 
-    const response = await ai.models.generateContent({
+    const interaction = await ai.interactions.create({
       model: 'gemini-3.5-transcribe',
-      contents: [
+      input: [
         {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: cleanBase64,
-              },
-            },
-            {
-              text: 'Transcribe the spoken words from this audio recording verbatim. Output only the transcribed text without commentary or formatting.',
-            },
-          ],
+          type: 'audio',
+          mime_type: mimeType,
+          data: cleanBase64,
+        },
+        {
+          type: 'text',
+          text: 'Transcribe the spoken words from this audio recording verbatim. Output only the transcribed text without commentary or formatting.',
         },
       ],
+      store: false,
     });
 
-    const transcript = response.text?.trim() || '';
+    const transcript = interaction.output_text?.trim() || '';
     res.json({ text: transcript });
   } catch (error: any) {
     console.warn('[Transcribe] Error with gemini-3.5-transcribe:', error?.message || error);

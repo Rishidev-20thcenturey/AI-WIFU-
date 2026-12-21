@@ -1,5 +1,6 @@
 package com.kira.overlay
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
@@ -9,6 +10,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -19,17 +21,19 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.AudioAttributes
 import android.media.ImageReader
+import android.media.MediaPlayer
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Base64
-import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -46,24 +50,23 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.random.Random
 
 /**
  * Two-window floating overlay service:
- *  - Window A (avatarView): transparent 3D WebView with FLAG_NOT_TOUCHABLE by default,
- *    so 100% of taps on empty space / icons behind Kira pass straight through to Android!
- *  - Window B (controlsView): tiny touchable pill + foldable tab slot. Dragging the pill
- *    (including directly on "⋮⋮ Kira"!) smoothly places Kira at ANY exact (X, Y) spot,
- *    and when Walk is ON she picks random destinations around your phone and performs
- *    random cute actions (wave, peek, shy blush, look around, wink, pout).
+ *  - Window A (avatarView): transparent 3D WebView with FLAG_NOT_TOUCHABLE by default.
+ *  - Window B (controlsView): compact touchable pill + foldable tab slot.
+ * Uses native Android MediaPlayer to play REAL Gemini Studio Voice audio (zero default TTS),
+ * and native Android SpeechRecognizer to hear the user and send transcripts straight to Kira.
  */
-class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
+class OverlayCompanionService : Service() {
 
     private lateinit var windowManager: WindowManager
 
@@ -89,8 +92,10 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
 
-    private var tts: TextToSpeech? = null
-    private var isTtsReady = false
+    private var mediaPlayer: MediaPlayer? = null
+    private var isAudioPlaying = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isRecognizerRunning = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeUrl: String = MainActivity.DEFAULT_APP_URL
@@ -109,6 +114,17 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
     private var anchorX = 0f
     private var anchorY = 0f
 
+    // Layout cache to avoid redundant WindowManager.updateViewLayout IPC calls
+    private var lastCtrlX = Int.MIN_VALUE
+    private var lastCtrlY = Int.MIN_VALUE
+    private var lastCtrlW = -1
+    private var lastAvX = Int.MIN_VALUE
+    private var lastAvY = Int.MIN_VALUE
+    private var lastAvW = -1
+    private var lastAvH = -1
+    private var lastAvVis = -1
+    private var speechRetryCount = 0
+
     // Target-driven random roaming & idle behavior engine
     private var roamTargetX = 0f
     private var roamTargetY = 0f
@@ -126,7 +142,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                 stepRandomRoam()
             }
             if (isAutoRoamEnabled) {
-                mainHandler.postDelayed(this, 30L)
+                mainHandler.postDelayed(this, 60L)
             }
         }
     }
@@ -139,57 +155,6 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
         isAutoRoamEnabled = prefs.getBoolean(KEY_AUTO_ROAM, true)
         createNotificationChannel()
-        tts = TextToSpeech(this, this)
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val engine = tts ?: return
-            val langResult = engine.setLanguage(Locale.US)
-            if (langResult != TextToSpeech.LANG_MISSING_DATA &&
-                langResult != TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                engine.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                engine.setPitch(1.26f)
-                engine.setSpeechRate(1.04f)
-                try {
-                    val preferred = engine.voices?.firstOrNull { v ->
-                        val n = v.name.lowercase(Locale.US)
-                        v.locale.language == "en" && !v.isNetworkConnectionRequired &&
-                            (n.contains("female") || n.contains("sfg") || n.contains("tpf") || n.contains("iob"))
-                    }
-                    if (preferred != null) engine.voice = preferred
-                } catch (_: Exception) {
-                }
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        mainHandler.post {
-                            webView?.evaluateJavascript(
-                                "window.onAndroidTtsDone && window.onAndroidTtsDone();",
-                                null
-                            )
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        mainHandler.post {
-                            webView?.evaluateJavascript(
-                                "window.onAndroidTtsDone && window.onAndroidTtsDone();",
-                                null
-                            )
-                        }
-                    }
-                })
-                isTtsReady = true
-            }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -361,29 +326,46 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         anchorX = anchorX.coerceIn(minX.toFloat(), maxX.toFloat())
         anchorY = anchorY.coerceIn(minY.toFloat(), maxY.toFloat())
 
+        val cx = anchorX.toInt()
+        val cy = anchorY.toInt()
         controlsParams?.let { cp ->
-            cp.width = ctrlW
-            cp.height = WindowManager.LayoutParams.WRAP_CONTENT
-            cp.x = anchorX.toInt()
-            cp.y = anchorY.toInt()
-            controlsView?.let { cv ->
-                try {
-                    windowManager.updateViewLayout(cv, cp)
-                } catch (_: Exception) {
+            if (cx != lastCtrlX || cy != lastCtrlY || ctrlW != lastCtrlW) {
+                cp.width = ctrlW
+                cp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                cp.x = cx
+                cp.y = cy
+                controlsView?.let { cv ->
+                    try {
+                        windowManager.updateViewLayout(cv, cp)
+                        lastCtrlX = cx
+                        lastCtrlY = cy
+                        lastCtrlW = ctrlW
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
 
+        val ax = cx + ((ctrlW - avW) / 2)
+        val ay = cy + ctrlH
+        val targetVis = if (isAvatarVisible) View.VISIBLE else View.GONE
         avatarParams?.let { ap ->
-            ap.width = avW
-            ap.height = avH
-            ap.x = anchorX.toInt() + ((ctrlW - avW) / 2)
-            ap.y = anchorY.toInt() + ctrlH
-            avatarView?.let { av ->
-                av.visibility = if (isAvatarVisible) View.VISIBLE else View.GONE
-                try {
-                    windowManager.updateViewLayout(av, ap)
-                } catch (_: Exception) {
+            if (ax != lastAvX || ay != lastAvY || avW != lastAvW || avH != lastAvH || targetVis != lastAvVis) {
+                ap.width = avW
+                ap.height = avH
+                ap.x = ax
+                ap.y = ay
+                avatarView?.let { av ->
+                    if (av.visibility != targetVis) av.visibility = targetVis
+                    try {
+                        windowManager.updateViewLayout(av, ap)
+                        lastAvX = ax
+                        lastAvY = ay
+                        lastAvW = avW
+                        lastAvH = avH
+                        lastAvVis = targetVis
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -490,16 +472,16 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
                 randomIdleActions[Random.nextInt(randomIdleActions.size)]
             }
             roamPauseTicks = when (action) {
-                "sit", "sleepy" -> Random.nextInt(260, 420) // ~7.8s - 12.6s peaceful sit or dizzy sleepyhead
-                "shy_hand" -> Random.nextInt(420, 520) // ~12.6s - 15.6s full look-down -> front -> shy -> hand sequence
-                else -> Random.nextInt(180, 290) // ~5.4s - 8.7s calm pause
+                "sit", "sleepy" -> Random.nextInt(130, 210) // ~7.8s - 12.6s peaceful sit or dizzy sleepyhead
+                "shy_hand" -> Random.nextInt(210, 260) // ~12.6s - 15.6s full look-down -> front -> shy -> hand sequence
+                else -> Random.nextInt(90, 145) // ~5.4s - 8.7s calm pause
             }
             sendJsCommand("randomAction", action)
             return
         }
 
-        // Slow, gentle natural walking speed
-        val stepPx = (0.85f * resources.displayMetrics.density).coerceIn(1.1f, 3.0f)
+        // Slow, gentle natural walking speed (60ms tick rate = low Binder/SurfaceFlinger load)
+        val stepPx = (1.6f * resources.displayMetrics.density).coerceIn(2.0f, 5.2f)
         val moveX = (dx / dist) * stepPx
         val moveY = (dy / dist) * stepPx
         anchorX += moveX
@@ -514,22 +496,176 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         syncWindowPositionsAndSizes()
     }
 
-    private fun speakNativeTts(text: String) {
-        if (isVoiceMuted) return
-        val clean = text
-            .replace(Regex("[*_`~#]"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        if (clean.isEmpty()) return
-        val engine = tts
-        if (engine != null && isTtsReady) {
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "kira_${System.currentTimeMillis()}")
+    private fun notifyWebAudioDone() {
+        isAudioPlaying = false
+        webView?.evaluateJavascript(
+            "window.onAndroidTtsDone && window.onAndroidTtsDone();",
+            null
+        )
+        if (isListeningActive) {
+            mainHandler.postDelayed({ startNativeListening() }, 450L)
         }
     }
 
-    private fun stopNativeTts() {
+    private fun playGeminiAudioBase64(base64Audio: String, mimeType: String) {
+        if (isVoiceMuted || base64Audio.isBlank()) {
+            notifyWebAudioDone()
+            return
+        }
+        stopGeminiAudio()
+        stopNativeListening()
         try {
-            tts?.stop()
+            val clean = base64Audio.replace(Regex("^data:audio/[\\w.+-]+;base64,"), "")
+            val bytes = Base64.decode(clean, Base64.DEFAULT)
+            val ext = when {
+                mimeType.contains("mpeg") || mimeType.contains("mp3") -> "mp3"
+                mimeType.contains("ogg") -> "ogg"
+                else -> "wav"
+            }
+            val tmpFile = File(cacheDir, "kira_studio_voice.$ext")
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+            }
+
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(tmpFile.absolutePath)
+                setOnPreparedListener { player ->
+                    isAudioPlaying = true
+                    player.start()
+                }
+                setOnCompletionListener { player ->
+                    player.release()
+                    if (mediaPlayer === player) mediaPlayer = null
+                    mainHandler.post { notifyWebAudioDone() }
+                }
+                setOnErrorListener { player, _, _ ->
+                    player.release()
+                    if (mediaPlayer === player) mediaPlayer = null
+                    mainHandler.post { notifyWebAudioDone() }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        } catch (_: Exception) {
+            notifyWebAudioDone()
+        }
+    }
+
+    private fun stopGeminiAudio() {
+        isAudioPlaying = false
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+    }
+
+    private fun ensureSpeechRecognizer(): SpeechRecognizer? {
+        if (speechRecognizer != null) return speechRecognizer
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "Speech recognition not available on this phone.", Toast.LENGTH_SHORT).show()
+            return null
+        }
+        val sr = SpeechRecognizer.createSpeechRecognizer(this)
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isRecognizerRunning = true
+                speechRetryCount = 0
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                isRecognizerRunning = false
+            }
+            override fun onError(error: Int) {
+                isRecognizerRunning = false
+                if (!isListeningActive || isAudioPlaying) return
+                // Stop retrying on fatal permission / audio errors to prevent ANR/freeze loops
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                    error == SpeechRecognizer.ERROR_AUDIO
+                ) {
+                    isListeningActive = false
+                    styleTabButton(voiceTabBtn, false)
+                    voiceTabBtn?.text = "Voice"
+                    Toast.makeText(this@OverlayCompanionService, "Mic unavailable. Tap Voice again.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                speechRetryCount++
+                val delayMs = (1000L * speechRetryCount.coerceAtMost(5)).coerceAtMost(5000L)
+                mainHandler.postDelayed({ startNativeListening() }, delayMs)
+            }
+            override fun onResults(results: Bundle?) {
+                isRecognizerRunning = false
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                if (!spoken.isNullOrEmpty()) {
+                    val escaped = spoken
+                        .replace("\\", "\\\\")
+                        .replace("'", "\\'")
+                        .replace("\n", " ")
+                        .replace("\r", " ")
+                    webView?.evaluateJavascript(
+                        "window.onAndroidSpeechTranscript && window.onAndroidSpeechTranscript('$escaped');",
+                        null
+                    )
+                } else if (isListeningActive && !isAudioPlaying) {
+                    mainHandler.postDelayed({ startNativeListening() }, 700L)
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        speechRecognizer = sr
+        return sr
+    }
+
+    private fun startNativeListening() {
+        if (!isListeningActive || isAudioPlaying) return
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            isListeningActive = false
+            styleTabButton(voiceTabBtn, false)
+            voiceTabBtn?.text = "Voice"
+            Toast.makeText(this, "Allow Microphone permission in Kira Overlay app first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sr = ensureSpeechRecognizer() ?: return
+        if (isRecognizerRunning) return
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            sr.startListening(intent)
+        } catch (_: Exception) {
+            isRecognizerRunning = false
+        }
+    }
+
+    private fun stopNativeListening() {
+        isRecognizerRunning = false
+        try {
+            speechRecognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        try {
+            speechRecognizer?.cancel()
         } catch (_: Exception) {
         }
     }
@@ -779,9 +915,9 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             styleTabButton(voiceTabBtn, isListeningActive, "#E11D48", "#FFFFFF")
             voiceTabBtn?.text = if (isListeningActive) "Mic ON" else "Voice"
             if (isListeningActive) {
-                sendJsCommand("testVoice")
+                startNativeListening()
             } else {
-                sendJsCommand("toggleListen")
+                stopNativeListening()
             }
         }
         voiceTabBtn = vBtn
@@ -813,7 +949,7 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         val sndBtn = makeTabButton("Sound", "#DCFCE7", "#166534", "#86EFAC") {
             isVoiceMuted = !isVoiceMuted
             if (isVoiceMuted) {
-                stopNativeTts()
+                stopGeminiAudio()
                 soundTabBtn?.text = "Muted"
                 styleTabButton(soundTabBtn, true, "#64748B", "#FFFFFF")
             } else {
@@ -854,11 +990,18 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
             isAvatarVisible = !isAvatarVisible
             hideTabBtn?.text = if (isAvatarVisible) "Hide" else "Show"
             styleTabButton(hideTabBtn, !isAvatarVisible, "#0F172A", "#FFFFFF")
-            if (!isAvatarVisible && isChatFocused) {
-                isChatFocused = false
-                styleTabButton(chatTabBtn, false)
-                applyAvatarFlags()
-                sendJsCommand("toggleChat", "0")
+            if (isAvatarVisible) {
+                webView?.onResume()
+                webView?.resumeTimers()
+            } else {
+                if (isChatFocused) {
+                    isChatFocused = false
+                    styleTabButton(chatTabBtn, false)
+                    applyAvatarFlags()
+                    sendJsCommand("toggleChat", "0")
+                }
+                webView?.onPause()
+                webView?.pauseTimers()
             }
             syncWindowPositionsAndSizes()
         }
@@ -1072,9 +1215,14 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(roamRunnable)
-        stopNativeTts()
-        tts?.shutdown()
-        tts = null
+        isListeningActive = false
+        stopNativeListening()
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+        stopGeminiAudio()
         releaseProjection()
         webView?.destroy()
         webView = null
@@ -1107,13 +1255,23 @@ class OverlayCompanionService : Service(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
-        fun speakText(text: String) {
-            mainHandler.post { speakNativeTts(text) }
+        fun playAudioBase64(base64Audio: String, mimeType: String) {
+            mainHandler.post { playGeminiAudioBase64(base64Audio, mimeType) }
         }
 
         @JavascriptInterface
         fun stopSpeaking() {
-            mainHandler.post { stopNativeTts() }
+            mainHandler.post { stopGeminiAudio() }
+        }
+
+        @JavascriptInterface
+        fun setListening(enabled: Boolean) {
+            mainHandler.post {
+                isListeningActive = enabled
+                styleTabButton(voiceTabBtn, enabled, "#E11D48", "#FFFFFF")
+                voiceTabBtn?.text = if (enabled) "Mic ON" else "Voice"
+                if (enabled) startNativeListening() else stopNativeListening()
+            }
         }
 
         @JavascriptInterface

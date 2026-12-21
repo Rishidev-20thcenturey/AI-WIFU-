@@ -75,14 +75,16 @@ declare global {
     SpeechRecognition?: new () => SpeechRecognitionInstance;
     webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
     onAndroidScreenCapture?: (base64Jpeg: string) => void;
+    onAndroidSpeechTranscript?: (text: string) => void;
     onAndroidTtsDone?: () => void;
     kiraOverlayCommand?: (action: string, value?: string) => void;
     KiraAndroid?: {
       requestSeeScreen?: () => void;
       hideOverlay?: () => void;
-      speakText?: (text: string) => void;
+      playAudioBase64?: (base64Audio: string, mimeType: string) => void;
       stopSpeaking?: () => void;
       setFocusEnabled?: (enabled: boolean) => void;
+      setListening?: (enabled: boolean) => void;
     };
   }
 }
@@ -543,89 +545,29 @@ export default function App() {
         }
       }, estimatedDurationMs);
 
-      // 0. If running inside the native Android overlay APK and WebView AudioContext is suspended,
-      // speak immediately through Android's native TextToSpeech engine so she is ALWAYS audible!
-      if (window.KiraAndroid?.speakText && !audioEngine.isContextRunning()) {
-        const visemes: VisemeType[] = ['aa', 'ih', 'oh', 'ee', 'ou'];
-        let vIdx = 0;
-        androidTtsDoneCallbackRef.current = onPlaybackDone;
-        androidTtsVisemeTimerRef.current = window.setInterval(() => {
-          setViseme(visemes[vIdx % visemes.length]);
-          setVisemeOpenness(0.35 + Math.random() * 0.55);
-          vIdx++;
-        }, 125);
-        window.KiraAndroid.speakText(text);
-        return;
-      }
+      // 1. Obtain audio exclusively from the Gemini Studio Voice API
+      let activeAudioBase64: string | null = preloadedAudioBase64 || null;
+      let activeMimeType: string = preloadedMimeType || 'audio/wav';
+      let activeSampleRate: number = sampleRate || 24000;
 
-      // 1. If preloaded audio was provided, decode & play directly
-      if (preloadedAudioBase64) {
+      if (!activeAudioBase64) {
         try {
-          const audioBuffer = await audioEngine.decodeBase64ToBuffer(
-            preloadedAudioBase64,
-            sampleRate,
-            preloadedMimeType
-          );
-          if (playbackIdRef.current !== currentPlaybackId) {
-            isProcessingMessageRef.current = false;
-            return; // Discard superseded playback
-          }
-
-          if (audioBuffer) {
-            audioEngine.playAudioBuffer(
-              audioBuffer,
-              (v, openness) => {
-                setViseme(v);
-                setVisemeOpenness(openness);
-              },
-              onPlaybackDone
-            );
-            return;
-          }
-        } catch (e) {
-          console.warn('[Audio] Preloaded audio play failed, falling back to WebSpeech:', e);
-        }
-      }
-
-      // 2. Standalone Gemini Flash TTS (only if not already attempted and returned null by backend)
-      if (preloadedAudioBase64 === undefined) {
-        try {
-          const { audioBase64, mimeType, sampleRate: ttsSampleRate } = await requestGeminiTTS(
+          const ttsRes = await requestGeminiTTS(
             text,
             voiceSettings.geminiVoice || char.voice.geminiVoice,
             emotion
           );
-
           if (playbackIdRef.current !== currentPlaybackId) {
             isProcessingMessageRef.current = false;
-            return; // Discard superseded playback
+            return;
           }
-
-          if (audioBase64) {
-            const audioBuffer = await audioEngine.decodeBase64ToBuffer(
-              audioBase64,
-              ttsSampleRate,
-              mimeType
-            );
-            if (playbackIdRef.current !== currentPlaybackId) {
-              isProcessingMessageRef.current = false;
-              return;
-            }
-
-            if (audioBuffer) {
-              audioEngine.playAudioBuffer(
-                audioBuffer,
-                (v, openness) => {
-                  setViseme(v);
-                  setVisemeOpenness(openness);
-                },
-                onPlaybackDone
-              );
-              return;
-            }
+          if (ttsRes.audioBase64) {
+            activeAudioBase64 = ttsRes.audioBase64;
+            activeMimeType = ttsRes.mimeType || 'audio/wav';
+            activeSampleRate = ttsRes.sampleRate || 24000;
           }
         } catch (err) {
-          console.warn('TTS request error, using WebSpeech fallback:', err);
+          console.warn('[TTS] Studio voice request failed:', err);
         }
       }
 
@@ -634,31 +576,52 @@ export default function App() {
         return;
       }
 
-      // 3. In native Android overlay APK, use native Android TextToSpeech (always audible, works without WebView gesture!)
-      if (window.KiraAndroid?.speakText) {
+      if (!activeAudioBase64) {
+        onPlaybackDone();
+        return;
+      }
+
+      // 2. Native Android overlay playback via MediaPlayer
+      if (window.KiraAndroid?.playAudioBase64) {
         const visemes: VisemeType[] = ['aa', 'ih', 'oh', 'ee', 'ou'];
         let vIdx = 0;
         androidTtsDoneCallbackRef.current = onPlaybackDone;
         androidTtsVisemeTimerRef.current = window.setInterval(() => {
           setViseme(visemes[vIdx % visemes.length]);
-          setVisemeOpenness(0.35 + Math.random() * 0.55);
+          setVisemeOpenness(0.32 + Math.random() * 0.52);
           vIdx++;
         }, 125);
-        window.KiraAndroid.speakText(text);
+        window.KiraAndroid.playAudioBase64(activeAudioBase64, activeMimeType);
         return;
       }
 
-      // 4. Browser Fallback: Web Speech API synthesis with viseme driver
-      audioEngine.speakWithWebSpeech(
-        text,
-        voiceSettings.pitch,
-        voiceSettings.speed,
-        (v, openness) => {
-          setViseme(v);
-          setVisemeOpenness(openness);
-        },
-        onPlaybackDone
-      );
+      // 3. Web browser playback with frequency-driven lip-sync
+      try {
+        const audioBuffer = await audioEngine.decodeBase64ToBuffer(
+          activeAudioBase64,
+          activeSampleRate,
+          activeMimeType
+        );
+        if (playbackIdRef.current !== currentPlaybackId) {
+          isProcessingMessageRef.current = false;
+          return;
+        }
+        if (audioBuffer) {
+          audioEngine.playAudioBuffer(
+            audioBuffer,
+            (v, openness) => {
+              setViseme(v);
+              setVisemeOpenness(openness);
+            },
+            onPlaybackDone
+          );
+          return;
+        }
+      } catch (err) {
+        console.warn('[Audio] Playback decode failed:', err);
+      }
+
+      onPlaybackDone();
     },
     [isMuted, isLiveVoiceCallActive, isNativeOverlay, voiceSettings, restartListeningIfLive, triggerVoiceFacialReaction]
   );
@@ -1604,8 +1567,15 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
         base64Jpeg,
         'screen',
         'React playfully in 1 short sentence to what is on my phone screen right now.',
-        { fastMode: true, skipTts: !!window.KiraAndroid?.speakText }
+        { fastMode: true, skipTts: false }
       );
+    };
+
+    window.onAndroidSpeechTranscript = (text: string) => {
+      const cleaned = (text || '').trim();
+      if (!cleaned) return;
+      showOsCaption('Heard you', 'curious', 0.5, 0.72, 1300);
+      handleSendMessageRef.current(cleaned);
     };
 
     window.onAndroidTtsDone = () => {
@@ -1715,6 +1685,7 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
       window.removeEventListener('pointerdown', unlockOnce);
       document.documentElement.classList.remove('android-overlay-transparent');
       delete window.onAndroidScreenCapture;
+      delete window.onAndroidSpeechTranscript;
       delete window.onAndroidTtsDone;
       delete window.kiraOverlayCommand;
     };

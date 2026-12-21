@@ -141,7 +141,6 @@ class AudioEngine {
 
   private currentSessionId: number = 0;
   private pendingSpeakTimeout: number | null = null;
-  private activeUtterance: SpeechSynthesisUtterance | null = null;
 
   public setMuted(muted: boolean) {
     this.isMuted = muted;
@@ -395,118 +394,15 @@ class AudioEngine {
     this.animationFrameId = requestAnimationFrame(updateLipSync);
   }
 
-  // Enhanced Speech Synthesis fallback with neural voice selection & smooth cadence
+  // Default browser speechSynthesis engine permanently removed per user request.
   public speakWithWebSpeech(
-    text: string,
-    pitch: number = 1.25,
-    rate: number = 1.05,
-    onVisemeUpdate: (viseme: VisemeType, openness: number) => void,
+    _text: string,
+    _pitch: number = 1.25,
+    _rate: number = 1.05,
+    _onVisemeUpdate: (viseme: VisemeType, openness: number) => void,
     onEnd: () => void
   ) {
-    this.stopPlayback();
-    if (this.isMuted || !('speechSynthesis' in window)) {
-      onEnd();
-      return;
-    }
-
-    const thisSession = ++this.currentSessionId;
-
-    // Clean text of bracket tags, markdown asterisks, kaomojis, stammers, elongated cries, and emojis
-    const cleanText = text
-      .replace(/\[(?:emotion|action|viseme|mood|pose):[^\]]*\]/gi, '')
-      .replace(/\[.*?\]/g, '')
-      .replace(/\*.*?\*/g, '')
-      .replace(/https?:\/\/\S+/gi, '')
-      .replace(/[\(（][^\w\u3040-\u30ff\u4e00-\u9faf]*[\)）][\/\\]?/g, '')
-      .replace(/[\(（][^a-zA-Z0-9\u3040-\u30ff\u4e00-\u9faf]{2,}.*?[\)）][\/\\]?/g, '')
-      .replace(/[><^][\/\\_-]{2,}[><^]/g, '')
-      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
-      .replace(/\b([A-Za-z])-\1([a-zA-Z]*)/g, '$1$2')
-      .replace(/\b([A-Za-z])-\1\b/gi, '$1')
-      .replace(/kyaa+/gi, 'Kyah!')
-      .replace(/ehehe+/gi, 'Hehe,')
-      .replace(/ahaha+/gi, 'Haha,')
-      .replace(/mou+/gi, 'Moh,')
-      .replace(/nyan+/gi, 'nyan')
-      .replace(/nyaa+/gi, 'nyah')
-      .replace(/([a-zA-Z])\1{3,}/g, '$1$1')
-      .replace(/~+/g, ',')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (!cleanText) {
-      onEnd();
-      return;
-    }
-
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    // Clamp pitch and rate to natural ranges so mobile/Android TTS engines never sound metallic or distorted
-    utterance.pitch = Math.min(1.18, Math.max(0.85, pitch));
-    utterance.rate = Math.min(1.25, Math.max(0.85, rate));
-
-    // Match voice language to spoken text so English dialogue is never read with a mismatched language pack
-    const hasJapaneseChars = /[\u3040-\u30ff\u4e00-\u9faf]/.test(cleanText);
-    const voices = window.speechSynthesis.getVoices();
-    const rankedVoice = hasJapaneseChars
-      ? voices.find((v) => v.lang.toLowerCase().startsWith('ja')) ||
-        voices.find((v) => v.name.includes('Kyoko') || v.name.includes('Ayumi')) ||
-        voices[0]
-      : voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.name.includes('Google') && v.name.includes('Female')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.name.includes('Natural') && v.name.includes('Female')) ||
-        voices.find((v) => v.name.includes('Google US English') || v.name.includes('Google UK English Female')) ||
-        voices.find((v) => v.name.includes('Samantha') || v.name.includes('Victoria') || v.name.includes('Karen') || v.name.includes('Zira')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('en') && (v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('woman'))) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('en-us') || v.lang.toLowerCase().startsWith('en-gb') || v.lang.toLowerCase().startsWith('en')) ||
-        voices[0];
-
-    if (rankedVoice) {
-      utterance.voice = rankedVoice;
-      utterance.lang = rankedVoice.lang;
-    }
-
-    let intervalId: number | null = null;
-    const visemes: VisemeType[] = ['aa', 'ih', 'ee', 'oh', 'ou', 'smile'];
-
-    utterance.onstart = () => {
-      if (this.currentSessionId !== thisSession) {
-        window.speechSynthesis.cancel();
-        return;
-      }
-      let counter = 0;
-      intervalId = window.setInterval(() => {
-        if (this.currentSessionId !== thisSession) {
-          if (intervalId) clearInterval(intervalId);
-          return;
-        }
-        counter++;
-        const openness = 0.35 + Math.sin(counter * 0.65) * 0.4 + Math.random() * 0.2;
-        const currentViseme = visemes[Math.floor(Math.random() * visemes.length)];
-        onVisemeUpdate(currentViseme, Math.max(0.15, Math.min(1, openness)));
-      }, 70);
-    };
-
-    const cleanup = () => {
-      if (intervalId) clearInterval(intervalId);
-      if (this.activeUtterance === utterance) {
-        this.activeUtterance = null;
-      }
-      if (this.currentSessionId === thisSession) {
-        onVisemeUpdate('rest', 0);
-        onEnd();
-      }
-    };
-
-    utterance.onend = cleanup;
-    utterance.onerror = cleanup;
-
-    this.activeUtterance = utterance;
-
-    // Small delay ensures window.speechSynthesis.cancel() has completed before new utterance begins
-    this.pendingSpeakTimeout = window.setTimeout(() => {
-      if (this.currentSessionId === thisSession && 'speechSynthesis' in window) {
-        window.speechSynthesis.speak(utterance);
-      }
-    }, 50);
+    onEnd();
   }
 
   public stopPlayback() {
@@ -514,12 +410,6 @@ class AudioEngine {
     if (this.pendingSpeakTimeout) {
       clearTimeout(this.pendingSpeakTimeout);
       this.pendingSpeakTimeout = null;
-    }
-    if (this.activeUtterance) {
-      this.activeUtterance.onstart = null;
-      this.activeUtterance.onend = null;
-      this.activeUtterance.onerror = null;
-      this.activeUtterance = null;
     }
     if (this.animationFrameId) {
       cancelAnimationFrame(this.animationFrameId);
@@ -534,11 +424,6 @@ class AudioEngine {
         // ignore already stopped
       }
       this.currentSource = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
     }
   }
 
