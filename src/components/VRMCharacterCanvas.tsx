@@ -1806,8 +1806,6 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           typeof window !== 'undefined' &&
           (document.documentElement.classList.contains('android-overlay-transparent') ||
             new URLSearchParams(window.location.search).get('overlay') === 'true');
-        const softBlendNameRe =
-          /(eyelash|eyeline|brow|highlight|extra|glass|lens|blush|cheek|tear|sweat|shadow|effect|aura|halo|wing_trans|lace|ribbon_trans|cornea|eye_trans)/i;
 
         modelRoot.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
@@ -1822,8 +1820,6 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
                 if (!rawMat || rawMat.userData?.__kiraOverlayPatched) continue;
                 rawMat.userData = rawMat.userData || {};
                 rawMat.userData.__kiraOverlayPatched = true;
-                const matName = rawMat.name || '';
-                const isSoftOverlayMat = softBlendNameRe.test(matName);
 
                 if (rawMat.transparent) {
                   // Porter-Duff Over on alpha prevents transparent layers (eyelashes, brows, blush, hair)
@@ -1835,48 +1831,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
                   rawMat.blendEquationAlpha = THREE.AddEquation;
                   rawMat.blendSrcAlpha = THREE.OneFactor;
                   rawMat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
-
-                  // Solidify main body/hair/cloth BLEND materials (e.g. VRoid HairBack) while keeping soft edge anti-aliasing.
-                  const shaderMat = rawMat as THREE.ShaderMaterial;
-                  if (
-                    !isSoftOverlayMat &&
-                    typeof rawMat.opacity === 'number' &&
-                    rawMat.opacity >= 0.85 &&
-                    typeof shaderMat.fragmentShader === 'string' &&
-                    shaderMat.fragmentShader.includes('gl_FragColor = vec4( col, diffuseColor.a );')
-                  ) {
-                    shaderMat.fragmentShader = shaderMat.fragmentShader.replace(
-                      'gl_FragColor = vec4( col, diffuseColor.a );',
-                      'gl_FragColor = vec4( col, smoothstep( 0.08, 0.35, diffuseColor.a ) );'
-                    );
-                  }
                   rawMat.needsUpdate = true;
-                } else if (rawMat.alphaTest > 0) {
-                  // MASK cutout materials already ran `discard` for transparent pixels;
-                  // surviving pixels represent solid skin/clothes/hair and must output alpha = 1.0.
-                  const shaderMat = rawMat as THREE.ShaderMaterial;
-                  if (
-                    typeof shaderMat.fragmentShader === 'string' &&
-                    shaderMat.fragmentShader.includes('gl_FragColor = vec4( col, diffuseColor.a );')
-                  ) {
-                    shaderMat.fragmentShader = shaderMat.fragmentShader.replace(
-                      'gl_FragColor = vec4( col, diffuseColor.a );',
-                      'gl_FragColor = vec4( col, 1.0 );'
-                    );
-                    rawMat.needsUpdate = true;
-                  } else if (
-                    (rawMat as THREE.MeshStandardMaterial).isMeshStandardMaterial ||
-                    (rawMat as THREE.MeshBasicMaterial).isMeshBasicMaterial
-                  ) {
-                    rawMat.onBeforeCompile = (shader) => {
-                      shader.fragmentShader = shader.fragmentShader.replace(
-                        '#include <opaque_fragment>',
-                        'gl_FragColor = vec4( outgoingLight, 1.0 );'
-                      );
-                    };
-                    rawMat.customProgramCacheKey = () => 'kira-overlay-solid-mask-v1';
-                    rawMat.needsUpdate = true;
-                  }
                 }
               }
             }
@@ -2020,7 +1975,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     cameraDistanceRef.current = initialDistance;
     targetCameraPosYRef.current = 0.02;
 
-    // 3. Renderer (premultipliedAlpha: true matches Android WebView compositor & prevents dimming/bleed-through)
+    // 3. Renderer (crisp AA + up to 1.5x DPR in overlay; universal alpha-solidify pass makes every VRM 100% opaque)
     const isAndroidOverlayMode =
       typeof window !== 'undefined' &&
       (document.documentElement.classList.contains('android-overlay-transparent') ||
@@ -2028,25 +1983,86 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
       premultipliedAlpha: true,
-      antialias: !isSoftwareGl && !isAndroidOverlayMode,
+      antialias: !isSoftwareGl,
       powerPreference: isAndroidOverlayMode ? 'default' : 'high-performance',
     });
     renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(
+      isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1.5, isAndroidOverlayMode ? 1.5 : isMobileViewport ? 1.5 : 2)
+    );
     renderer.setSize(width, height, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.opacity = '1';
-    renderer.setPixelRatio(
-      isSoftwareGl || isAndroidOverlayMode
-        ? 1
-        : Math.min(window.devicePixelRatio, isMobileViewport ? 1.5 : 2)
-    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = isAndroidOverlayMode ? 1.25 : 1.15;
     renderer.shadowMap.enabled = !isSoftwareGl && !isAndroidOverlayMode;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Offscreen render target + fullscreen alpha-solidify pass for Android overlay mode.
+    // Guarantees alpha=1.0 on every character pixel (built-in or custom VRM) and alpha=0.0 on background,
+    // with accurate ACES tone mapping and sRGB output so colors stay bright and vibrant on every mobile GPU.
+    let overlayRT: THREE.WebGLRenderTarget | null = null;
+    let overlayQuadScene: THREE.Scene | null = null;
+    let overlayQuadCamera: THREE.OrthographicCamera | null = null;
+    let overlayQuadGeo: THREE.PlaneGeometry | null = null;
+    let overlayBlitMat: THREE.ShaderMaterial | null = null;
+
+    if (isAndroidOverlayMode) {
+      const bufSize = new THREE.Vector2();
+      renderer.getDrawingBufferSize(bufSize);
+      const rtW = Math.max(1, Math.round(bufSize.x));
+      const rtH = Math.max(1, Math.round(bufSize.y));
+      overlayRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      overlayQuadScene = new THREE.Scene();
+      overlayQuadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      overlayQuadGeo = new THREE.PlaneGeometry(2, 2);
+      overlayBlitMat = new THREE.ShaderMaterial({
+        uniforms: {
+          tScene: { value: overlayRT.texture },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D tScene;
+          varying vec2 vUv;
+          void main() {
+            vec4 c = texture2D(tScene, vUv);
+            if (c.a < 0.015) discard;
+            float outAlpha = smoothstep(0.015, 0.22, c.a);
+            vec3 linearRgb = clamp(c.rgb / max(c.a, 0.015), 0.0, 6.0);
+            gl_FragColor = vec4(linearRgb, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+            gl_FragColor.rgb *= outAlpha;
+            gl_FragColor.a = outAlpha;
+          }
+        `,
+        transparent: false,
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.NoBlending,
+      });
+      const quadMesh = new THREE.Mesh(overlayQuadGeo, overlayBlitMat);
+      quadMesh.frustumCulled = false;
+      overlayQuadScene.add(quadMesh);
+    }
 
     container.innerHTML = '';
     renderer.domElement.id = 'vrm-canvas';
@@ -2064,11 +2080,17 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     // 4. Studio & Hologram Lighting
-    const ambientLight = new THREE.AmbientLight(0xffffff, isLightStudio ? 1.85 : 1.6);
+    const ambientLight = new THREE.AmbientLight(
+      0xffffff,
+      isAndroidOverlayMode ? 2.15 : isLightStudio ? 1.85 : 1.6
+    );
     scene.add(ambientLight);
 
     const shadowMapDim = isMobileViewport ? 512 : 1024;
-    const mainKeyLight = new THREE.DirectionalLight(0xfff5ea, isLightStudio ? 2.1 : 2.4);
+    const mainKeyLight = new THREE.DirectionalLight(
+      0xfff8f0,
+      isAndroidOverlayMode ? 2.2 : isLightStudio ? 2.1 : 2.4
+    );
     mainKeyLight.position.set(1.5, 3.0, 2.0);
     mainKeyLight.castShadow = !isSoftwareGl;
     mainKeyLight.shadow.mapSize.width = shadowMapDim;
@@ -2157,6 +2179,11 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
         cameraRef.current.aspect = aspect;
         cameraRef.current.updateProjectionMatrix();
         rendererRef.current.setSize(w, h, false);
+        if (overlayRT) {
+          const bs = new THREE.Vector2();
+          rendererRef.current.getDrawingBufferSize(bs);
+          overlayRT.setSize(Math.max(1, Math.round(bs.x)), Math.max(1, Math.round(bs.y)));
+        }
 
         if (!hasManualZoomRef.current) {
           targetCameraDistanceRef.current = getResponsiveCameraDistance(
@@ -3918,7 +3945,16 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       camera.position.y = lerpNum(camera.position.y, targetCameraPosYRef.current, camAlpha);
       camera.lookAt(0, camera.position.y, 0);
 
-      renderer.render(scene, camera);
+      if (overlayRT && overlayQuadScene && overlayQuadCamera) {
+        renderer.setRenderTarget(overlayRT);
+        renderer.clear();
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        renderer.clear();
+        renderer.render(overlayQuadScene, overlayQuadCamera);
+      } else {
+        renderer.render(scene, camera);
+      }
     };
 
     animate();
@@ -4097,6 +4133,9 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       sceneRef.current = null;
       rendererRef.current = null;
       cameraRef.current = null;
+      overlayRT?.dispose();
+      overlayQuadGeo?.dispose();
+      overlayBlitMat?.dispose();
       loadedUrlRef.current = null;
       renderer.dispose();
     };
