@@ -840,6 +840,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const pedestalGroupRef = useRef<THREE.Group | null>(null);
   const lightsRef = useRef<{
+    hemi: THREE.HemisphereLight;
     ambient: THREE.AmbientLight;
     key: THREE.DirectionalLight;
     cyanFill: THREE.PointLight;
@@ -1098,23 +1099,36 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       pedestalGroupRef.current.visible = showFloorProjector && !osStageMode;
     }
     if (lightsRef.current) {
-      if (isLightStudio) {
-        lightsRef.current.ambient.intensity = 1.85;
-        lightsRef.current.key.intensity = 2.1;
-        lightsRef.current.cyanFill.intensity = 0.55;
-        lightsRef.current.cyanFill.color.setHex(0xe2e8f0);
-        lightsRef.current.pinkRim.intensity = 0.7;
-        lightsRef.current.pinkRim.color.setHex(0xffffff);
-        lightsRef.current.topSpot.intensity = 0.8;
-        lightsRef.current.topSpot.color.setHex(0xfffaf0);
+      const isOverlayEnv =
+        typeof window !== 'undefined' &&
+        (document.documentElement.classList.contains('android-overlay-transparent') ||
+          new URLSearchParams(window.location.search).get('overlay') === 'true');
+      const useBalancedStudio = isLightStudio || isOverlayEnv;
+      if (useBalancedStudio) {
+        lightsRef.current.hemi.color.setHex(0xf8f9ff);
+        lightsRef.current.hemi.groundColor.setHex(0xe6d6e8);
+        lightsRef.current.hemi.intensity = isOverlayEnv ? 0.94 : 0.88;
+        lightsRef.current.ambient.intensity = isOverlayEnv ? 0.50 : 0.48;
+        lightsRef.current.key.intensity = isOverlayEnv ? 1.88 : 1.84;
+        lightsRef.current.key.color.setHex(0xfff6ec);
+        lightsRef.current.cyanFill.intensity = isOverlayEnv ? 0.52 : 0.46;
+        lightsRef.current.cyanFill.color.setHex(0xd8ebff);
+        lightsRef.current.pinkRim.intensity = isOverlayEnv ? 1.15 : 1.02;
+        lightsRef.current.pinkRim.color.setHex(0xffe0ee);
+        lightsRef.current.topSpot.intensity = isOverlayEnv ? 0.65 : 0.58;
+        lightsRef.current.topSpot.color.setHex(0xfffaf4);
       } else {
-        lightsRef.current.ambient.intensity = 1.6;
-        lightsRef.current.key.intensity = 2.4;
-        lightsRef.current.cyanFill.intensity = 2.8;
+        lightsRef.current.hemi.color.setHex(0xcbe8ff);
+        lightsRef.current.hemi.groundColor.setHex(0x3f2954);
+        lightsRef.current.hemi.intensity = 0.70;
+        lightsRef.current.ambient.intensity = 0.40;
+        lightsRef.current.key.intensity = 1.98;
+        lightsRef.current.key.color.setHex(0xfff4ea);
+        lightsRef.current.cyanFill.intensity = 1.60;
         lightsRef.current.cyanFill.color.setHex(0x38bdf8);
-        lightsRef.current.pinkRim.intensity = 3.2;
+        lightsRef.current.pinkRim.intensity = 2.20;
         lightsRef.current.pinkRim.color.setHex(0xf472b6);
-        lightsRef.current.topSpot.intensity = 4.0;
+        lightsRef.current.topSpot.intensity = 1.85;
         lightsRef.current.topSpot.color.setHex(0xec4899);
       }
     }
@@ -1288,6 +1302,20 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           break;
       }
 
+      // Heavy drowsy eyelids synchronized directly to the 5.5s sleepyhead nod-off & catch cycle
+      if (animStateRef.current.overlayPose === 'sleepy' && !isReacting) {
+        const tSec = clockRef.current.getElapsedTime();
+        const nodCycle = tSec % 5.5;
+        const nodProgress =
+          nodCycle < 3.6
+            ? Math.pow(nodCycle / 3.6, 1.8)
+            : Math.max(0, 1 - (nodCycle - 3.6) / 0.55);
+        const flutter = 0.06 * Math.sin(tSec * 2.4);
+        const targetDroop = THREE.MathUtils.clamp(0.36 + nodProgress * 0.56 + flutter, 0.28, 0.94);
+        targets.blink = Math.max(targets.blink, targetDroop);
+        targets.relaxed = Math.max(targets.relaxed, 0.34 + nodProgress * 0.14);
+      }
+
       // Natural infrequent blink only during calm/neutral/happy open-eyed frames (never during active wink/shy/embarrassed/sleepy/reactions)
       const suppressBlink =
         isReacting ||
@@ -1296,6 +1324,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
         em === 'blush' ||
         em === 'embarrassed' ||
         em === 'sleepy' ||
+        animStateRef.current.overlayPose === 'sleepy' ||
         targets.happy >= 0.30 ||
         targets.surprised >= 0.25;
       if (!suppressBlink && blinkOverride > 0.01 && targets.blink < blinkOverride) {
@@ -1303,22 +1332,25 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       }
 
       const exprCache = exprStateRef.current;
-      const emotionAlpha = 1 - Math.exp(-14.0 * dt);
-      const visemeAlpha = 1 - Math.exp(-22 * dt);
+      const emotionAlpha = 1 - Math.exp(-13.0 * dt);
+      const visemeOpenAlpha = 1 - Math.exp(-24.0 * dt);
+      const visemeCloseAlpha = 1 - Math.exp(-16.0 * dt);
+      const blinkAlpha = 1 - Math.exp(-22.0 * dt);
 
       Object.keys(targets).forEach((key) => {
-        const isFast =
-          key === 'aa' ||
-          key === 'ih' ||
-          key === 'ou' ||
-          key === 'ee' ||
-          key === 'oh' ||
-          key === 'blink' ||
-          key === 'blinkLeft' ||
-          key === 'blinkRight';
-        const alpha = isFast ? visemeAlpha : emotionAlpha;
         const prev = exprCache[key] ?? 0;
-        const next = THREE.MathUtils.lerp(prev, targets[key], alpha);
+        const targetVal = targets[key];
+        const isViseme =
+          key === 'aa' || key === 'ih' || key === 'ou' || key === 'ee' || key === 'oh';
+        const isBlink = key === 'blink' || key === 'blinkLeft' || key === 'blinkRight';
+        const alpha = isBlink
+          ? blinkAlpha
+          : isViseme
+            ? targetVal > prev
+              ? visemeOpenAlpha
+              : visemeCloseAlpha
+            : emotionAlpha;
+        const next = THREE.MathUtils.lerp(prev, targetVal, alpha);
         exprCache[key] = next;
         try {
           vrm.expressionManager?.setValue(key as VRMExpressionPresetName, next);
@@ -1814,14 +1846,142 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
             mesh.receiveShadow = allowShadows;
             mesh.frustumCulled = false;
 
-            if (isOverlayActive && mesh.material) {
+            if (mesh.material) {
               const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
               for (const rawMat of mats) {
-                if (!rawMat || rawMat.userData?.__kiraOverlayPatched) continue;
+                if (!rawMat || rawMat.userData?.__kiraShadeCalibrated) continue;
                 rawMat.userData = rawMat.userData || {};
-                rawMat.userData.__kiraOverlayPatched = true;
+                rawMat.userData.__kiraShadeCalibrated = true;
 
-                if (rawMat.transparent) {
+                // Studio anime MToon & PBR shading calibration (works cleanly on VRM 0.0, 1.0 & custom VRMs)
+                const mAny = rawMat as any;
+                const matName = String(rawMat.name || '');
+                const isSkin = /(face|skin|body|head|neck|ear|hand|arm|leg)/i.test(matName);
+                const isHair = /(hair|bangs|ponytail|twintail|ahoge)/i.test(matName);
+                const isEye = /(eye|iris|hitomi|highlight|lash|brow|mouth|tongue|teeth|lip)/i.test(matName);
+                const isCloth = /(cloth|tops|bottom|skirt|dress|onepiece|uniform|shirt|jacket|coat|shoe|boot|ribbon|bow|tie|sock|frill|lace|acc|hat|scarf)/i.test(matName);
+                const isMetal = /(metal|gold|silver|chrome|button|buckle|zipper|gem|jewel|ring)/i.test(matName);
+
+                if (mAny.isMToonMaterial) {
+                  if (mAny.isOutline) {
+                    // Harmonize outlines with scene lighting like film anime cel ink instead of harsh black
+                    if (typeof mAny.outlineLightingMixFactor === 'number') {
+                      mAny.outlineLightingMixFactor = 0.85;
+                    }
+                    if (mAny.outlineColorFactor && mAny.outlineColorFactor.lerp) {
+                      mAny.outlineColorFactor.lerp(
+                        new THREE.Color(isSkin ? 0x6b474d : isHair ? 0x3b3248 : 0x453a4a),
+                        isSkin ? 0.50 : 0.24
+                      );
+                    }
+                  } else if (isEye) {
+                    mAny.giEqualizationFactor = 0.92;
+                    mAny.shadingToonyFactor = THREE.MathUtils.clamp(mAny.shadingToonyFactor ?? 0.9, 0.78, 0.96);
+                    mAny.shadingShiftFactor = THREE.MathUtils.clamp(mAny.shadingShiftFactor ?? -0.02, -0.08, 0.06);
+                  } else if (isSkin) {
+                    // Warm soft rosy-peach shadow tone (eliminates grey/muddy chin & neck shadows while keeping form)
+                    if (mAny.shadeColorFactor && mAny.shadeColorFactor.lerp) {
+                      const luma =
+                        mAny.shadeColorFactor.r * 0.299 +
+                        mAny.shadeColorFactor.g * 0.587 +
+                        mAny.shadeColorFactor.b * 0.114;
+                      if (luma < 0.68) {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0xebb8b6), 0.42);
+                      } else if (luma > 0.96) {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0xf2ccc8), 0.35);
+                      } else {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0xf0c4c0), 0.22);
+                      }
+                    }
+                    mAny.shadingToonyFactor = THREE.MathUtils.clamp(mAny.shadingToonyFactor ?? 0.66, 0.56, 0.76);
+                    mAny.shadingShiftFactor = THREE.MathUtils.clamp(mAny.shadingShiftFactor ?? -0.09, -0.18, 0.02);
+                    mAny.giEqualizationFactor = THREE.MathUtils.clamp(mAny.giEqualizationFactor ?? 0.72, 0.68, 0.80);
+                    if (mAny.parametricRimColorFactor) {
+                      const rimLuma =
+                        mAny.parametricRimColorFactor.r +
+                        mAny.parametricRimColorFactor.g +
+                        mAny.parametricRimColorFactor.b;
+                      if (rimLuma < 0.08) {
+                        mAny.parametricRimColorFactor.set(0xffe8e2);
+                        mAny.parametricRimFresnelPowerFactor = 6.4;
+                        mAny.parametricRimLiftFactor = 0.04;
+                        mAny.rimLightingMixFactor = 0.78;
+                      }
+                    }
+                  } else if (isHair) {
+                    // Rich sculpted anime hair shading with crisp cool-lavender rim halo & preserved matcap sheen
+                    if (mAny.shadeColorFactor && mAny.shadeColorFactor.lerp) {
+                      const luma =
+                        mAny.shadeColorFactor.r * 0.299 +
+                        mAny.shadeColorFactor.g * 0.587 +
+                        mAny.shadeColorFactor.b * 0.114;
+                      if (luma < 0.28) {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0x6e6485), 0.26);
+                      } else {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0xc4b8dc), 0.18);
+                      }
+                    }
+                    mAny.shadingToonyFactor = THREE.MathUtils.clamp(mAny.shadingToonyFactor ?? 0.76, 0.66, 0.86);
+                    mAny.shadingShiftFactor = THREE.MathUtils.clamp(mAny.shadingShiftFactor ?? -0.10, -0.22, -0.02);
+                    mAny.giEqualizationFactor = Math.max(mAny.giEqualizationFactor ?? 0.5, 0.68);
+                    if (mAny.matcapTexture && mAny.matcapFactor && mAny.matcapFactor.setScalar) {
+                      const mcLuma = (mAny.matcapFactor.r + mAny.matcapFactor.g + mAny.matcapFactor.b) / 3;
+                      if (mcLuma < 0.55) {
+                        mAny.matcapFactor.setScalar(0.75);
+                      }
+                    }
+                    if (mAny.parametricRimColorFactor) {
+                      const rimLuma =
+                        mAny.parametricRimColorFactor.r +
+                        mAny.parametricRimColorFactor.g +
+                        mAny.parametricRimColorFactor.b;
+                      if (rimLuma < 0.12) {
+                        mAny.parametricRimColorFactor.set(0xf2e8ff);
+                        mAny.parametricRimFresnelPowerFactor = 4.4;
+                        mAny.parametricRimLiftFactor = 0.09;
+                        mAny.rimLightingMixFactor = 0.82;
+                      }
+                    }
+                  } else if (isCloth || isMetal) {
+                    // Crisp cel fold contrast without crushing dark skirts/shoes to black or blowing out whites
+                    if (mAny.shadeColorFactor && mAny.shadeColorFactor.lerp) {
+                      const luma =
+                        mAny.shadeColorFactor.r * 0.299 +
+                        mAny.shadeColorFactor.g * 0.587 +
+                        mAny.shadeColorFactor.b * 0.114;
+                      if (luma < 0.26) {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0x6c6e84), 0.24);
+                      } else if (luma > 0.96 && !isMetal) {
+                        mAny.shadeColorFactor.lerp(new THREE.Color(0xdce2f0), 0.28);
+                      }
+                    }
+                    mAny.shadingToonyFactor = THREE.MathUtils.clamp(mAny.shadingToonyFactor ?? 0.78, 0.68, 0.88);
+                    mAny.shadingShiftFactor = THREE.MathUtils.clamp(mAny.shadingShiftFactor ?? -0.11, -0.22, -0.03);
+                    mAny.giEqualizationFactor = Math.max(mAny.giEqualizationFactor ?? 0.5, 0.66);
+                    if (mAny.parametricRimColorFactor) {
+                      const rimLuma =
+                        mAny.parametricRimColorFactor.r +
+                        mAny.parametricRimColorFactor.g +
+                        mAny.parametricRimColorFactor.b;
+                      if (rimLuma < 0.10) {
+                        mAny.parametricRimColorFactor.set(isMetal ? 0xfff4d6 : 0xedf2ff);
+                        mAny.parametricRimFresnelPowerFactor = isMetal ? 3.8 : 5.2;
+                        mAny.parametricRimLiftFactor = isMetal ? 0.10 : 0.05;
+                        mAny.rimLightingMixFactor = 0.74;
+                      }
+                    }
+                  }
+                } else if (rawMat instanceof THREE.MeshStandardMaterial) {
+                  // Gentle cohesion pass for custom VRMs using standard PBR materials
+                  rawMat.roughness = isSkin
+                    ? THREE.MathUtils.clamp(rawMat.roughness, 0.55, 0.82)
+                    : isHair
+                      ? THREE.MathUtils.clamp(rawMat.roughness, 0.34, 0.65)
+                      : rawMat.roughness;
+                  rawMat.envMapIntensity = 0.85;
+                }
+
+                if (isOverlayActive && rawMat.transparent) {
                   // Porter-Duff Over on alpha prevents transparent layers (eyelashes, brows, blush, hair)
                   // from punching translucent holes into opaque skin/clothes underneath.
                   rawMat.blending = THREE.CustomBlending;
@@ -1831,8 +1991,8 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
                   rawMat.blendEquationAlpha = THREE.AddEquation;
                   rawMat.blendSrcAlpha = THREE.OneFactor;
                   rawMat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
-                  rawMat.needsUpdate = true;
                 }
+                rawMat.needsUpdate = true;
               }
             }
           }
@@ -1999,7 +2159,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     renderer.domElement.style.opacity = '1';
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isAndroidOverlayMode ? 1.25 : 1.15;
+    renderer.toneMappingExposure = isAndroidOverlayMode ? 1.12 : 1.08;
     renderer.shadowMap.enabled = !isSoftwareGl && !isAndroidOverlayMode;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -2045,8 +2205,8 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           void main() {
             vec4 c = texture2D(tScene, vUv);
             if (c.a < 0.015) discard;
-            float outAlpha = smoothstep(0.015, 0.22, c.a);
-            vec3 linearRgb = clamp(c.rgb / max(c.a, 0.015), 0.0, 6.0);
+            float outAlpha = smoothstep(0.015, 0.24, c.a);
+            vec3 linearRgb = clamp(c.rgb / max(c.a, 0.06), 0.0, 4.0);
             gl_FragColor = vec4(linearRgb, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
@@ -2079,40 +2239,70 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // 4. Studio & Hologram Lighting
+    // 4. Sculpted 3-Point + Hemisphere Anime Studio Lighting
+    const useBalancedStudioInit = isLightStudio || isAndroidOverlayMode;
+    const hemiLight = new THREE.HemisphereLight(
+      useBalancedStudioInit ? 0xf8f9ff : 0xcbe8ff,
+      useBalancedStudioInit ? 0xe6d6e8 : 0x3f2954,
+      isAndroidOverlayMode ? 0.94 : useBalancedStudioInit ? 0.88 : 0.70
+    );
+    scene.add(hemiLight);
+
     const ambientLight = new THREE.AmbientLight(
       0xffffff,
-      isAndroidOverlayMode ? 2.15 : isLightStudio ? 1.85 : 1.6
+      isAndroidOverlayMode ? 0.50 : useBalancedStudioInit ? 0.48 : 0.40
     );
     scene.add(ambientLight);
 
     const shadowMapDim = isMobileViewport ? 512 : 1024;
     const mainKeyLight = new THREE.DirectionalLight(
-      0xfff8f0,
-      isAndroidOverlayMode ? 2.2 : isLightStudio ? 2.1 : 2.4
+      useBalancedStudioInit ? 0xfff6ec : 0xfff4ea,
+      isAndroidOverlayMode ? 1.88 : useBalancedStudioInit ? 1.84 : 1.98
     );
-    mainKeyLight.position.set(1.5, 3.0, 2.0);
-    mainKeyLight.castShadow = !isSoftwareGl;
+    mainKeyLight.position.set(1.6, 2.5, 2.4);
+    mainKeyLight.castShadow = !isSoftwareGl && !isAndroidOverlayMode;
     mainKeyLight.shadow.mapSize.width = shadowMapDim;
     mainKeyLight.shadow.mapSize.height = shadowMapDim;
-    mainKeyLight.shadow.bias = -0.001;
+    mainKeyLight.shadow.camera.near = 0.5;
+    mainKeyLight.shadow.camera.far = 9.0;
+    mainKeyLight.shadow.camera.left = -1.6;
+    mainKeyLight.shadow.camera.right = 1.6;
+    mainKeyLight.shadow.camera.top = 1.8;
+    mainKeyLight.shadow.camera.bottom = -1.4;
+    mainKeyLight.shadow.bias = -0.0006;
+    mainKeyLight.shadow.normalBias = 0.018;
     scene.add(mainKeyLight);
 
-    const cyanFill = new THREE.PointLight(isLightStudio ? 0xe2e8f0 : 0x38bdf8, isLightStudio ? 0.55 : 2.8, 10);
-    cyanFill.position.set(-1.8, 0.8, 1.2);
+    const cyanFill = new THREE.PointLight(
+      useBalancedStudioInit ? 0xd8ebff : 0x38bdf8,
+      isAndroidOverlayMode ? 0.52 : useBalancedStudioInit ? 0.46 : 1.60,
+      10
+    );
+    cyanFill.position.set(-1.9, 1.15, 1.45);
     scene.add(cyanFill);
 
-    const pinkRim = new THREE.PointLight(isLightStudio ? 0xffffff : 0xf472b6, isLightStudio ? 0.7 : 3.2, 10);
-    pinkRim.position.set(1.6, 0.5, -1.2);
+    const pinkRim = new THREE.PointLight(
+      useBalancedStudioInit ? 0xffe0ee : 0xf472b6,
+      isAndroidOverlayMode ? 1.15 : useBalancedStudioInit ? 1.02 : 2.20,
+      10
+    );
+    pinkRim.position.set(1.5, 1.75, -1.9);
     scene.add(pinkRim);
 
-    const topSpot = new THREE.SpotLight(isLightStudio ? 0xfffaf0 : 0xec4899, isLightStudio ? 0.8 : 4.0, 8, Math.PI / 4, 0.5);
-    topSpot.position.set(0, 3.2, 0);
-    topSpot.target.position.set(0, 0, 0);
+    const topSpot = new THREE.SpotLight(
+      useBalancedStudioInit ? 0xfffaf4 : 0xec4899,
+      isAndroidOverlayMode ? 0.65 : useBalancedStudioInit ? 0.58 : 1.85,
+      8,
+      Math.PI / 4,
+      0.65
+    );
+    topSpot.position.set(0, 3.0, 0.4);
+    topSpot.target.position.set(0, 0.3, 0);
     scene.add(topSpot);
     scene.add(topSpot.target);
 
     lightsRef.current = {
+      hemi: hemiLight,
       ambient: ambientLight,
       key: mainKeyLight,
       cyanFill,
@@ -2334,14 +2524,22 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
       dampQuat(lowerNode, _qLower, speed * 1.1, dt);
       dampQuat(handNode, _qHand, speed * 1.15, dt);
 
-      // Apply natural finger curl poses across all fingers
+      // Apply anatomically graduated finger curl poses across all fingers & thumbs
       const curlProfiles: Record<FingerPose, [number, number, number, number]> = {
-        relaxed: [0.22, 0.30, 0.42, 0.52],
-        open: [0.06, 0.09, 0.12, 0.16],
-        wave: [0.04, 0.05, 0.07, 0.09],
-        pointChin: [0.10, 0.65, 0.72, 0.76],
-        clasp: [0.35, 0.42, 0.48, 0.55],
-        fist: [0.75, 0.85, 0.88, 0.90],
+        relaxed: [0.18, 0.26, 0.36, 0.48],
+        open: [0.05, 0.08, 0.11, 0.15],
+        wave: [0.03, 0.04, 0.06, 0.08],
+        pointChin: [0.06, 0.72, 0.80, 0.86],
+        clasp: side === 'left' ? [0.30, 0.38, 0.46, 0.54] : [0.36, 0.44, 0.52, 0.60],
+        fist: [0.80, 0.90, 0.94, 0.96],
+      };
+      const thumbCurlMap: Record<FingerPose, number> = {
+        relaxed: 0.16,
+        open: 0.08,
+        wave: 0.05,
+        pointChin: 0.34,
+        clasp: 0.28,
+        fist: 0.56,
       };
       const curls = curlProfiles[spec.fingers];
       const fNames = ['Index', 'Middle', 'Ring', 'Little'] as const;
@@ -2349,43 +2547,42 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
 
       fNames.forEach((fName, idx) => {
         const c = curls[idx];
-        const splay =
-          spec.fingers === 'wave' || spec.fingers === 'open'
-            ? (1.5 - idx) * 0.06 * (side === 'left' ? -1 : 1)
-            : 0;
+        const splayMag =
+          spec.fingers === 'wave' ? 0.068 : spec.fingers === 'open' ? 0.048 : spec.fingers === 'relaxed' ? 0.018 : 0;
+        const splay = (1.5 - idx) * splayMag * (side === 'left' ? -1 : 1);
         dampEuler(
           humanoid.getNormalizedBoneNode(`${prefix}${fName}Proximal` as any),
           0,
           splay,
-          palmSign * c * 0.9,
-          speed * 1.2,
+          palmSign * c * 0.88,
+          speed * 1.25,
           dt
         );
         dampEuler(
           humanoid.getNormalizedBoneNode(`${prefix}${fName}Intermediate` as any),
           0,
           0,
-          palmSign * c * 1.1,
-          speed * 1.2,
+          palmSign * c * 1.12,
+          speed * 1.25,
           dt
         );
         dampEuler(
           humanoid.getNormalizedBoneNode(`${prefix}${fName}Distal` as any),
           0,
           0,
-          palmSign * c * 0.75,
-          speed * 1.2,
+          palmSign * c * 0.78,
+          speed * 1.25,
           dt
         );
       });
 
-      const thumbCurl = spec.fingers === 'fist' ? 0.52 : spec.fingers === 'wave' ? 0.06 : 0.18;
+      const thumbCurl = thumbCurlMap[spec.fingers];
       dampEuler(
         humanoid.getNormalizedBoneNode(`${prefix}ThumbProximal` as any),
         s * 0.14,
-        (side === 'left' ? 1 : -1) * 0.26,
+        (side === 'left' ? 1 : -1) * (spec.fingers === 'fist' ? 0.34 : 0.24),
         palmSign * thumbCurl,
-        speed * 1.2,
+        speed * 1.25,
         dt
       );
       dampEuler(
@@ -2393,15 +2590,15 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
         0,
         (side === 'left' ? 1 : -1) * 0.18,
         palmSign * thumbCurl * 0.85,
-        speed * 1.2,
+        speed * 1.25,
         dt
       );
       dampEuler(
         humanoid.getNormalizedBoneNode(`${prefix}ThumbDistal` as any),
         0,
-        (side === 'left' ? 1 : -1) * 0.15,
+        (side === 'left' ? 1 : -1) * 0.14,
         palmSign * thumbCurl * 0.65,
-        speed * 1.2,
+        speed * 1.25,
         dt
       );
     };
@@ -2597,7 +2794,8 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           body.spine.roll = -0.05 * envelope;
           body.head.roll += -0.14 * envelope;
           body.head.pitch += -0.03 * envelope;
-          body.rightShoulder.z = 0.12 * envelope;
+          body.rightShoulder.z = -0.11 * envelope;
+          body.rightShoulder.y = 0.05 * envelope;
 
           rightArm = lerpArmSpec(
             relaxedRight,
@@ -2730,8 +2928,10 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           body.head.pitch += 0.22 * envelope;
           body.head.yaw += -0.18 * envelope;
           body.head.roll += 0.14 * envelope;
-          body.leftShoulder.z = 0.06 * envelope;
-          body.rightShoulder.z = -0.06 * envelope;
+          body.leftShoulder.z = 0.065 * envelope;
+          body.rightShoulder.z = -0.065 * envelope;
+          body.leftShoulder.y = -0.05 * envelope;
+          body.rightShoulder.y = 0.05 * envelope;
 
           leftArm = lerpArmSpec(
             relaxedLeft,
@@ -3386,317 +3586,388 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           boneSpeed = 6.8;
         }
       } else if (animStateRef.current.overlayWalkDir && animStateRef.current.overlayWalkDir !== 0) {
-        // Slow, graceful stroll across the screen:
-        // Hands clasped behind her back -> look down -> look front -> embarrassed -> shyly show hand
+        // Anatomically grounded slow stroll:
+        // Hands softly clasped behind lower back -> look down -> look front -> embarrassed -> shyly show hand
         const walkDir = animStateRef.current.overlayWalkDir;
-        const stepPhase = time * 3.0;
-        const stride = Math.sin(stepPhase);
-        const bob = Math.abs(Math.sin(stepPhase)) * 0.014;
+        const stepPhase = time * 2.9;
+        const leftSwing = Math.sin(stepPhase);
+        const rightSwing = -leftSwing;
+        const leftKneeLift = Math.max(0, Math.sin(stepPhase + 0.55));
+        const rightKneeLift = Math.max(0, Math.sin(stepPhase + Math.PI + 0.55));
+        const bob = (1 - Math.cos(stepPhase * 2)) * 0.010;
+        const smoothEdge = (x: number, e0: number, e1: number) => {
+          const u = THREE.MathUtils.clamp((x - e0) / Math.max(0.001, e1 - e0), 0, 1);
+          return u * u * (3 - 2 * u);
+        };
         const seqT = time % 16.0;
+        const wFront = smoothEdge(seqT, 3.4, 4.6) * (1 - smoothEdge(seqT, 7.2, 8.2));
+        const wShy = smoothEdge(seqT, 7.2, 8.4) * (1 - smoothEdge(seqT, 10.9, 11.9));
+        const wHand = smoothEdge(seqT, 10.9, 12.1) * (1 - smoothEdge(seqT, 14.9, 15.9));
+        const wDown = Math.max(0, 1 - wFront - wShy - wHand);
 
         body.worldPosY = basePosYRef.current + bob;
-        osFacingYawOverride = defaultRotationYRef.current + (walkDir > 0 ? 0.34 : -0.34);
-        body.hips.roll = Math.sin(stepPhase) * 0.025;
-        body.hips.yaw = Math.cos(stepPhase) * 0.032;
-        body.spine.roll = -Math.sin(stepPhase) * 0.02;
+        osFacingYawOverride = defaultRotationYRef.current + (walkDir > 0 ? 0.30 : -0.30);
+        body.hips.roll = leftSwing * 0.028;
+        body.hips.yaw = leftSwing * 0.044;
+        body.spine.yaw = -leftSwing * 0.026;
+        body.spine.roll = -leftSwing * 0.022;
+        body.chest.yaw = -leftSwing * 0.030;
 
         body.leftLeg = {
-          thighPitch: stride * 0.22,
+          thighPitch: leftSwing * 0.25,
           thighYaw: 0.02,
-          thighRoll: 0.015,
-          kneeBend: Math.max(0.05, -stride * 0.26 + 0.11),
-          footPitch: stride * 0.05,
+          thighRoll: 0.018,
+          kneeBend: 0.06 + leftKneeLift * 0.42,
+          footPitch: Math.max(0, -leftSwing) * 0.14 - leftKneeLift * 0.08,
         };
         body.rightLeg = {
-          thighPitch: -stride * 0.22,
+          thighPitch: rightSwing * 0.25,
           thighYaw: -0.02,
-          thighRoll: -0.015,
-          kneeBend: Math.max(0.05, stride * 0.26 + 0.11),
-          footPitch: -stride * 0.05,
+          thighRoll: -0.018,
+          kneeBend: 0.06 + rightKneeLift * 0.42,
+          footPitch: Math.max(0, -rightSwing) * 0.14 - rightKneeLift * 0.08,
         };
 
-        // 4-beat story cycle while gently walking
-        if (seqT < 4.0) {
-          // Beat 1: Looking softly down toward the screen floor while strolling
-          body.head.pitch = 0.24 + Math.sin(time * 1.1) * 0.03;
-          body.head.yaw = Math.sin(time * 0.7) * 0.06;
-          body.head.roll = 0.04;
-          body.spine.pitch = 0.05;
-        } else if (seqT < 7.6) {
-          // Beat 2: Gently lifts head to look straight forward at the user
-          body.head.pitch = 0.0;
-          body.head.yaw = walkDir > 0 ? -0.26 : 0.26;
-          body.head.roll = 0.03;
-          body.spine.pitch = 0.0;
-        } else if (seqT < 11.4) {
-          // Beat 3: Notices you watching, turns slightly shy / embarrassed
-          body.head.pitch = 0.10;
-          body.head.yaw = walkDir > 0 ? 0.16 : -0.16;
-          body.head.roll = walkDir > 0 ? -0.13 : 0.13;
-          body.spine.pitch = 0.04;
+        // Smooth crossfaded 4-beat expression & head arc
+        body.head.pitch =
+          wDown * (0.24 + Math.sin(time * 1.05) * 0.025) +
+          wFront * 0.0 +
+          wShy * 0.12 +
+          wHand * 0.02;
+        body.head.yaw =
+          wDown * (Math.sin(time * 0.65) * 0.06) +
+          wFront * (walkDir > 0 ? -0.24 : 0.24) +
+          wShy * (walkDir > 0 ? 0.18 : -0.18) +
+          wHand * (walkDir > 0 ? -0.20 : 0.20);
+        body.head.roll =
+          wDown * 0.04 +
+          wFront * 0.03 +
+          wShy * (walkDir > 0 ? -0.14 : 0.14) +
+          wHand * 0.09;
+        body.spine.pitch = wDown * 0.055 + wShy * 0.045 + wHand * -0.015;
+        body.leftShoulder.z = wShy * 0.055;
+        body.rightShoulder.z = -wShy * 0.055;
+        body.leftShoulder.y = 0.06 * (1 - wHand) - 0.04 * wShy;
+        body.rightShoulder.y = -0.06 * (1 - wHand) + 0.04 * wShy + 0.05 * wHand;
+
+        if (wShy > 0.35) {
           blushAfterglowRef.current = {
-            level: Math.max(blushAfterglowRef.current.level, 0.72),
+            level: Math.max(blushAfterglowRef.current.level, 0.78 * wShy),
             decayAt: now + 1.8,
           };
-        } else {
-          // Beat 4: Looks forward warmly and shyly shows her hand
-          body.head.pitch = 0.02;
-          body.head.yaw = walkDir > 0 ? -0.22 : 0.22;
-          body.head.roll = 0.09;
-          body.spine.pitch = -0.02;
         }
 
         if (!isReacting) {
-          // Default hands softly clasped behind her back
-          leftArm = {
-            upperDir: [0.28, -0.84, -0.34],
-            bendDir: [-0.84, -0.16, -0.50],
-            elbowBend: 1.12,
-            palmForwardTwist: -0.28,
-            wristCurl: 0.14,
-            wristSweep: 0.0,
-            fingers: 'relaxed',
+          const claspLeftBack: ArmPoseSpec = {
+            upperDir: [0.19, -0.86, -0.44],
+            bendDir: [-0.90, 0.12, -0.40],
+            elbowBend: 1.32,
+            palmForwardTwist: -0.34,
+            wristCurl: 0.22,
+            wristSweep: 0.02,
+            fingers: 'clasp',
           };
-          if (seqT >= 11.4) {
-            // Shyly lifts right hand forward to show it to the user
-            rightArm = {
-              upperDir: [-0.36, -0.44, 0.56],
-              bendDir: [-0.18, 0.88, 0.42],
-              elbowBend: 1.06,
-              palmForwardTwist: 0.14,
-              wristCurl: -0.04,
-              wristSweep: Math.sin(time * 2.2) * 0.09,
-              fingers: 'open',
-            };
-          } else {
-            rightArm = {
-              upperDir: [-0.28, -0.84, -0.34],
-              bendDir: [0.84, -0.16, -0.50],
-              elbowBend: 1.12,
-              palmForwardTwist: -0.28,
-              wristCurl: 0.14,
-              wristSweep: 0.0,
-              fingers: 'relaxed',
-            };
-          }
+          const claspRightBack: ArmPoseSpec = {
+            upperDir: [-0.20, -0.85, -0.46],
+            bendDir: [0.90, 0.10, -0.41],
+            elbowBend: 1.36,
+            palmForwardTwist: -0.30,
+            wristCurl: 0.20,
+            wristSweep: -0.02,
+            fingers: 'clasp',
+          };
+          const showHandRight: ArmPoseSpec = {
+            upperDir: [-0.32, -0.58, 0.50],
+            bendDir: [0.16, 0.46, 0.86],
+            elbowBend: 1.36,
+            palmForwardTwist: 0.30,
+            wristCurl: -0.08,
+            wristSweep: Math.sin(time * 2.0) * 0.09,
+            fingers: 'open',
+          };
+          leftArm = claspLeftBack;
+          // Outward clearance arc prevents the forearm from clipping through hip/skirt
+          const wHandArc = Math.sin(wHand * Math.PI);
+          const blendedRight = lerpArmSpec(claspRightBack, showHandRight, wHand);
+          rightArm = {
+            ...blendedRight,
+            upperDir: [
+              blendedRight.upperDir[0] - 0.30 * wHandArc,
+              blendedRight.upperDir[1] - 0.06 * wHandArc,
+              blendedRight.upperDir[2] + 0.14 * wHandArc,
+            ],
+            elbowBend: blendedRight.elbowBend - 0.28 * wHandArc,
+          };
         }
-        boneSpeed = 3.2;
+        boneSpeed = 4.6;
       } else if (animStateRef.current.overlayPose && animStateRef.current.overlayPose !== 'none') {
         const pose = animStateRef.current.overlayPose;
+        const smoothEdge = (x: number, e0: number, e1: number) => {
+          const u = THREE.MathUtils.clamp((x - e0) / Math.max(0.001, e1 - e0), 0, 1);
+          return u * u * (3 - 2 * u);
+        };
         if (pose === 'shy_hand') {
-          // Standing gentle sequence: hands behind back -> look down -> look front -> embarrassed -> show hand
+          // Smooth standing sequence: hands clasped behind back -> look down -> look front -> embarrassed -> show hand
           const seqT = time % 15.0;
+          const wFront = smoothEdge(seqT, 3.0, 4.1) * (1 - smoothEdge(seqT, 6.4, 7.4));
+          const wShy = smoothEdge(seqT, 6.4, 7.6) * (1 - smoothEdge(seqT, 10.2, 11.2));
+          const wHand = smoothEdge(seqT, 10.2, 11.4) * (1 - smoothEdge(seqT, 13.9, 14.9));
+          const wDown = Math.max(0, 1 - wFront - wShy - wHand);
+
           body.worldPosY = basePosYRef.current + breathPrimary * 0.008;
-          if (seqT < 3.6) {
-            body.head.pitch = 0.22;
-            body.head.yaw = Math.sin(time * 0.8) * 0.06;
-            body.head.roll = 0.04;
-            body.spine.pitch = 0.05;
-          } else if (seqT < 7.0) {
-            body.head.pitch = -0.02;
-            body.head.yaw = 0.0;
-            body.head.roll = 0.04;
-            body.spine.pitch = 0.0;
-          } else if (seqT < 10.6) {
-            body.head.pitch = 0.11;
-            body.head.yaw = -0.18;
-            body.head.roll = 0.13;
-            body.spine.pitch = 0.04;
-            blushAfterglowRef.current = {
-              level: Math.max(blushAfterglowRef.current.level, 0.78),
-              decayAt: now + 1.8,
-            };
-          } else {
-            body.head.pitch = 0.02;
-            body.head.yaw = 0.04;
-            body.head.roll = 0.08;
-            body.spine.pitch = -0.02;
-          }
-          if (!isReacting) {
-            leftArm = {
-              upperDir: [0.28, -0.84, -0.34],
-              bendDir: [-0.84, -0.16, -0.50],
-              elbowBend: 1.12,
-              palmForwardTwist: -0.28,
-              wristCurl: 0.14,
-              wristSweep: 0.0,
-              fingers: 'relaxed',
-            };
-            if (seqT >= 10.6) {
-              rightArm = {
-                upperDir: [-0.36, -0.44, 0.56],
-                bendDir: [-0.18, 0.88, 0.42],
-                elbowBend: 1.06,
-                palmForwardTwist: 0.14,
-                wristCurl: -0.04,
-                wristSweep: Math.sin(time * 2.0) * 0.08,
-                fingers: 'open',
-              };
-            } else {
-              rightArm = {
-                upperDir: [-0.28, -0.84, -0.34],
-                bendDir: [0.84, -0.16, -0.50],
-                elbowBend: 1.12,
-                palmForwardTwist: -0.28,
-                wristCurl: 0.14,
-                wristSweep: 0.0,
-                fingers: 'relaxed',
-              };
-            }
-          }
-          boneSpeed = 2.8;
-        } else if (pose === 'sit') {
-          // Calm, cozy seated pose on the screen with slow gentle leg sway
-          const legSwingA = Math.sin(time * 1.35) * 0.09;
-          const legSwingB = Math.sin(time * 1.35 + 1.5) * 0.09;
-          body.worldPosY = basePosYRef.current - 0.16 + breathPrimary * 0.006;
-          body.hips.pitch = -0.05;
-          body.spine.pitch = 0.04 + Math.sin(time * 0.9) * 0.018;
-          body.head.roll = Math.sin(time * 0.75) * 0.06;
-          body.head.yaw = Math.sin(time * 0.55) * 0.09;
-          body.head.pitch = 0.05;
+          body.hips.roll = Math.sin(time * 0.8) * 0.022;
+          body.spine.roll = -Math.sin(time * 0.8) * 0.016;
           body.leftLeg = {
-            thighPitch: 1.44,
-            thighYaw: 0.06,
-            thighRoll: 0.04,
-            kneeBend: 1.36 + legSwingA,
-            footPitch: 0.12 + legSwingA * 0.3,
+            thighPitch: 0.03,
+            thighYaw: -0.06,
+            thighRoll: 0.035,
+            kneeBend: 0.08,
+            footPitch: 0.0,
           };
           body.rightLeg = {
-            thighPitch: 1.38,
-            thighYaw: -0.06,
-            thighRoll: -0.04,
-            kneeBend: 1.30 + legSwingB,
-            footPitch: 0.10 + legSwingB * 0.3,
+            thighPitch: 0.03,
+            thighYaw: 0.06,
+            thighRoll: -0.035,
+            kneeBend: 0.08,
+            footPitch: 0.0,
+          };
+          body.head.pitch =
+            wDown * (0.22 + Math.sin(time * 0.9) * 0.02) +
+            wFront * -0.01 +
+            wShy * 0.13 +
+            wHand * 0.02;
+          body.head.yaw =
+            wDown * (Math.sin(time * 0.7) * 0.05) +
+            wFront * 0.0 +
+            wShy * -0.18 +
+            wHand * 0.05;
+          body.head.roll =
+            wDown * 0.04 + wFront * 0.03 + wShy * 0.14 + wHand * 0.08;
+          body.spine.pitch = wDown * 0.05 + wShy * 0.045 + wHand * -0.015;
+          body.leftShoulder.z = wShy * 0.06;
+          body.rightShoulder.z = -wShy * 0.06;
+          body.leftShoulder.y = 0.06 * (1 - wHand) - 0.045 * wShy;
+          body.rightShoulder.y = -0.06 * (1 - wHand) + 0.045 * wShy + 0.05 * wHand;
+
+          if (wShy > 0.35) {
+            blushAfterglowRef.current = {
+              level: Math.max(blushAfterglowRef.current.level, 0.82 * wShy),
+              decayAt: now + 1.8,
+            };
+          }
+          if (!isReacting) {
+            const claspLeftBack: ArmPoseSpec = {
+              upperDir: [0.19, -0.86, -0.44],
+              bendDir: [-0.90, 0.12, -0.40],
+              elbowBend: 1.32,
+              palmForwardTwist: -0.34,
+              wristCurl: 0.22,
+              wristSweep: 0.02,
+              fingers: 'clasp',
+            };
+            const claspRightBack: ArmPoseSpec = {
+              upperDir: [-0.20, -0.85, -0.46],
+              bendDir: [0.90, 0.10, -0.41],
+              elbowBend: 1.36,
+              palmForwardTwist: -0.30,
+              wristCurl: 0.20,
+              wristSweep: -0.02,
+              fingers: 'clasp',
+            };
+            const showHandRight: ArmPoseSpec = {
+              upperDir: [-0.32, -0.58, 0.50],
+              bendDir: [0.16, 0.46, 0.86],
+              elbowBend: 1.36,
+              palmForwardTwist: 0.30,
+              wristCurl: -0.08,
+              wristSweep: Math.sin(time * 2.0) * 0.09,
+              fingers: 'open',
+            };
+            leftArm = claspLeftBack;
+            const wHandArc = Math.sin(wHand * Math.PI);
+            const blendedRight = lerpArmSpec(claspRightBack, showHandRight, wHand);
+            rightArm = {
+              ...blendedRight,
+              upperDir: [
+                blendedRight.upperDir[0] - 0.30 * wHandArc,
+                blendedRight.upperDir[1] - 0.06 * wHandArc,
+                blendedRight.upperDir[2] + 0.14 * wHandArc,
+              ],
+              elbowBend: blendedRight.elbowBend - 0.28 * wHandArc,
+            };
+          }
+          boneSpeed = 4.2;
+        } else if (pose === 'sit') {
+          // Grounded, anatomically accurate cozy seated pose with relaxed dangling feet and hands on lap
+          const legSwingA = Math.sin(time * 1.25) * 0.11;
+          const legSwingB = Math.sin(time * 1.25 + 1.6) * 0.11;
+          body.worldPosY = basePosYRef.current - 0.30 + breathPrimary * 0.006;
+          body.hips.pitch = -0.08;
+          body.spine.pitch = 0.07 + Math.sin(time * 0.9) * 0.016;
+          body.chest.pitch = 0.03;
+          body.head.roll = Math.sin(time * 0.72) * 0.065;
+          body.head.yaw = Math.sin(time * 0.50) * 0.10;
+          body.head.pitch = 0.04;
+          body.leftLeg = {
+            thighPitch: 1.50,
+            thighYaw: 0.04,
+            thighRoll: 0.025,
+            kneeBend: 1.44 + legSwingA,
+            footPitch: -0.18 + legSwingA * 0.22,
+          };
+          body.rightLeg = {
+            thighPitch: 1.47,
+            thighYaw: -0.04,
+            thighRoll: -0.025,
+            kneeBend: 1.40 + legSwingB,
+            footPitch: -0.18 + legSwingB * 0.22,
           };
           if (!isReacting) {
             leftArm = {
-              upperDir: [0.30, -0.80, 0.38],
-              bendDir: [0.10, 0.35, 0.92],
-              elbowBend: 0.58,
-              palmForwardTwist: -0.22,
-              wristCurl: 0.12,
+              upperDir: [0.24, -0.84, 0.34],
+              bendDir: [-0.68, 0.18, 0.70],
+              elbowBend: 0.96,
+              palmForwardTwist: -0.26,
+              wristCurl: 0.16,
               wristSweep: 0.0,
               fingers: 'relaxed',
             };
             rightArm = {
-              upperDir: [-0.30, -0.80, 0.38],
-              bendDir: [-0.10, 0.35, 0.92],
-              elbowBend: 0.58,
-              palmForwardTwist: -0.22,
-              wristCurl: 0.12,
+              upperDir: [-0.24, -0.84, 0.34],
+              bendDir: [0.68, 0.18, 0.70],
+              elbowBend: 0.96,
+              palmForwardTwist: -0.26,
+              wristCurl: 0.16,
+              wristSweep: 0.0,
+              fingers: 'relaxed',
+            };
+          }
+          boneSpeed = 3.2;
+        } else if (pose === 'stretch') {
+          // Graceful overhead stretch with shoulder lift, chest arch, and gentle side sway
+          const stretchPulse = Math.sin(time * 1.05);
+          const sideDrift = Math.sin(time * 0.58) * 0.055;
+          body.worldPosY = basePosYRef.current + Math.max(0, stretchPulse) * 0.014;
+          body.hips.roll = sideDrift * 0.6;
+          body.spine.pitch = -0.11 - stretchPulse * 0.03;
+          body.spine.roll = -sideDrift;
+          body.chest.pitch = -0.09;
+          body.upperChest.pitch = -0.06;
+          body.leftShoulder.z = 0.14;
+          body.rightShoulder.z = -0.14;
+          body.head.pitch = -0.11;
+          body.head.roll = sideDrift * 1.1;
+          if (!isReacting) {
+            leftArm = {
+              upperDir: [0.30, 0.88, 0.12],
+              bendDir: [-0.14, 0.96, 0.10],
+              elbowBend: 0.24 + Math.max(0, -stretchPulse) * 0.12,
+              palmForwardTwist: 0.10,
+              wristCurl: -0.10,
+              wristSweep: 0.04,
+              fingers: 'open',
+            };
+            rightArm = {
+              upperDir: [-0.30, 0.88, 0.12],
+              bendDir: [0.14, 0.96, 0.10],
+              elbowBend: 0.24 + Math.max(0, -stretchPulse) * 0.12,
+              palmForwardTwist: 0.10,
+              wristCurl: -0.10,
+              wristSweep: -0.04,
+              fingers: 'open',
+            };
+          }
+          boneSpeed = 2.8;
+        } else if (pose === 'bounce') {
+          // Slow, calm rhythmic side-to-side sway with hands softly clasped behind back
+          const beat = time * 2.1;
+          const sway = Math.sin(beat);
+          body.worldPosY = basePosYRef.current + (1 - Math.cos(beat * 2)) * 0.010;
+          body.hips.roll = sway * 0.042;
+          body.spine.roll = -sway * 0.034;
+          body.chest.roll = -sway * 0.020;
+          body.head.roll = sway * 0.075;
+          body.head.pitch = 0.02;
+          if (!isReacting) {
+            leftArm = {
+              upperDir: [0.19, -0.86, -0.44],
+              bendDir: [-0.90, 0.12, -0.40],
+              elbowBend: 1.32,
+              palmForwardTwist: -0.34,
+              wristCurl: 0.22,
+              wristSweep: 0.02,
+              fingers: 'clasp',
+            };
+            rightArm = {
+              upperDir: [-0.20, -0.85, -0.46],
+              bendDir: [0.90, 0.10, -0.41],
+              elbowBend: 1.36,
+              palmForwardTwist: -0.30,
+              wristCurl: 0.20,
+              wristSweep: -0.02,
+              fingers: 'clasp',
+            };
+          }
+          body.leftShoulder.y = 0.05;
+          body.rightShoulder.y = -0.05;
+          boneSpeed = 3.2;
+        } else if (pose === 'sleepy') {
+          // Dizzy, drowsy sleepyhead: Lissajous figure-8 wobble, drooping shoulders, slow nod-off & soft catch
+          const nodCycle = time % 5.5;
+          const nodProgress =
+            nodCycle < 3.6
+              ? Math.pow(nodCycle / 3.6, 1.8)
+              : Math.max(0, 1 - (nodCycle - 3.6) / 0.55);
+          const nodDrop = nodProgress * 0.22;
+          const sway = Math.sin(time * 0.58);
+          const dizzyRoll = Math.sin(time * 1.16) * 0.16;
+          body.worldPosY = basePosYRef.current - 0.045 - nodProgress * 0.012 + breathPrimary * 0.011;
+          body.hips.roll = sway * 0.042;
+          body.spine.roll = sway * 0.055;
+          body.spine.pitch = 0.08 + nodDrop * 0.45;
+          body.chest.pitch = 0.06;
+          body.leftShoulder.z = -0.065;
+          body.rightShoulder.z = 0.065;
+          body.leftShoulder.y = -0.04;
+          body.rightShoulder.y = 0.04;
+          body.head.pitch = 0.16 + nodDrop;
+          body.head.roll = dizzyRoll;
+          body.head.yaw = Math.sin(time * 0.58) * 0.18;
+          body.leftLeg = {
+            thighPitch: 0.09,
+            thighYaw: 0.02,
+            thighRoll: 0.02,
+            kneeBend: 0.17,
+            footPitch: 0.0,
+          };
+          body.rightLeg = {
+            thighPitch: 0.08,
+            thighYaw: -0.02,
+            thighRoll: -0.02,
+            kneeBend: 0.15,
+            footPitch: 0.0,
+          };
+          if (!isReacting) {
+            leftArm = {
+              upperDir: [0.18, -0.96, 0.18],
+              bendDir: [-0.08, 0.16, 0.92],
+              elbowBend: 0.36 + nodProgress * 0.08,
+              palmForwardTwist: 0.0,
+              wristCurl: 0.22,
+              wristSweep: 0.0,
+              fingers: 'relaxed',
+            };
+            rightArm = {
+              upperDir: [-0.18, -0.96, 0.18],
+              bendDir: [0.08, 0.16, 0.92],
+              elbowBend: 0.36 + nodProgress * 0.08,
+              palmForwardTwist: 0.0,
+              wristCurl: 0.22,
               wristSweep: 0.0,
               fingers: 'relaxed',
             };
           }
           boneSpeed = 2.6;
-        } else if (pose === 'stretch') {
-          // Slow gentle stretch overhead
-          const stretchPulse = Math.sin(time * 1.1);
-          body.worldPosY = basePosYRef.current + Math.max(0, stretchPulse) * 0.016;
-          body.spine.pitch = -0.10 - stretchPulse * 0.03;
-          body.chest.pitch = -0.07;
-          body.head.pitch = -0.09;
-          body.head.roll = Math.sin(time * 0.7) * 0.05;
-          if (!isReacting) {
-            leftArm = {
-              upperDir: [0.34, 0.84, 0.14],
-              bendDir: [-0.16, 0.95, 0.12],
-              elbowBend: 0.30 + Math.max(0, -stretchPulse) * 0.12,
-              palmForwardTwist: 0.08,
-              wristCurl: -0.10,
-              wristSweep: 0.03,
-              fingers: 'open',
-            };
-            rightArm = {
-              upperDir: [-0.34, 0.84, 0.14],
-              bendDir: [0.16, 0.95, 0.12],
-              elbowBend: 0.30 + Math.max(0, -stretchPulse) * 0.12,
-              palmForwardTwist: 0.08,
-              wristCurl: -0.10,
-              wristSweep: -0.03,
-              fingers: 'open',
-            };
-          }
-          boneSpeed = 2.3;
-        } else if (pose === 'bounce') {
-          // Slow, calm rhythmic side-to-side sway
-          const beat = time * 2.2;
-          const sway = Math.sin(beat);
-          body.worldPosY = basePosYRef.current + Math.abs(Math.sin(beat)) * 0.018;
-          body.hips.roll = sway * 0.045;
-          body.spine.roll = -sway * 0.035;
-          body.head.roll = sway * 0.07;
-          body.head.pitch = 0.02;
-          if (!isReacting) {
-            leftArm = {
-              upperDir: [0.28, -0.84, -0.34],
-              bendDir: [-0.84, -0.16, -0.50],
-              elbowBend: 1.12,
-              palmForwardTwist: -0.28,
-              wristCurl: 0.14,
-              wristSweep: 0.0,
-              fingers: 'relaxed',
-            };
-            rightArm = {
-              upperDir: [-0.28, -0.84, -0.34],
-              bendDir: [0.84, -0.16, -0.50],
-              elbowBend: 1.12,
-              palmForwardTwist: -0.28,
-              wristCurl: 0.14,
-              wristSweep: 0.0,
-              fingers: 'relaxed',
-            };
-          }
-          boneSpeed = 2.7;
-        } else if (pose === 'sleepy') {
-          // Dizzy, drowsy sleepyhead: slow figure-eight head wobble + nodding off gently
-          const nod = Math.sin(time * 0.72);
-          const sway = Math.sin(time * 0.58);
-          const dizzyRoll = Math.sin(time * 0.96) * 0.21;
-          body.worldPosY = basePosYRef.current - 0.03 + breathPrimary * 0.01;
-          body.hips.roll = sway * 0.04;
-          body.spine.roll = sway * 0.06;
-          body.spine.pitch = 0.09 + nod * 0.04;
-          body.chest.pitch = 0.06;
-          body.head.pitch = 0.21 + nod * 0.10;
-          body.head.roll = dizzyRoll;
-          body.head.yaw = Math.sin(time * 0.48) * 0.16;
-          body.leftLeg = {
-            thighPitch: 0.06,
-            thighYaw: 0.02,
-            thighRoll: 0.02,
-            kneeBend: 0.12,
-            footPitch: 0.02,
-          };
-          body.rightLeg = {
-            thighPitch: 0.05,
-            thighYaw: -0.02,
-            thighRoll: -0.02,
-            kneeBend: 0.10,
-            footPitch: 0.02,
-          };
-          if (!isReacting) {
-            leftArm = {
-              upperDir: [0.20, -0.95, 0.18],
-              bendDir: [-0.06, 0.18, 0.90],
-              elbowBend: 0.34,
-              palmForwardTwist: 0.0,
-              wristCurl: 0.18,
-              wristSweep: 0.0,
-              fingers: 'relaxed',
-            };
-            rightArm = {
-              upperDir: [-0.20, -0.95, 0.18],
-              bendDir: [0.06, 0.18, 0.90],
-              elbowBend: 0.34,
-              palmForwardTwist: 0.0,
-              wristCurl: 0.18,
-              wristSweep: 0.0,
-              fingers: 'relaxed',
-            };
-          }
-          boneSpeed = 2.0;
         }
       }
 
@@ -3785,25 +4056,36 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
             dt
           );
 
-          // Neck & Head
+          // Neck & Head: distribute a natural anatomical fraction of head turn/tilt/nod into the neck
+          const neckShareRoll = body.head.roll * 0.28;
+          const neckSharePitch = body.head.pitch * 0.26;
+          const neckShareYaw = body.head.yaw * 0.24;
           dampEuler(
             humanoid.getNormalizedBoneNode('neck'),
-            s * body.neck.pitch,
-            body.neck.yaw,
-            -s * body.neck.roll,
+            s * (body.neck.pitch + neckSharePitch),
+            body.neck.yaw + neckShareYaw,
+            -s * (body.neck.roll + neckShareRoll),
             boneSpeed * 1.1,
             dt
           );
           dampEuler(
             humanoid.getNormalizedBoneNode('head'),
-            s * body.head.pitch,
-            body.head.yaw,
-            -s * body.head.roll,
-            boneSpeed * 1.15,
+            s * (body.head.pitch - neckSharePitch),
+            body.head.yaw - neckShareYaw,
+            -s * (body.head.roll - neckShareRoll),
+            boneSpeed * 1.18,
             dt
           );
 
-          // Lower Body & Legs (Contrapposto knee soften + grounded ankle compensation)
+          // Lower Body & Legs (Contrapposto knee soften + grounded ankle compensation including hip pitch when standing)
+          const isSeatedOrAirborne =
+            animStateRef.current.overlayPose === 'sit' ||
+            (curOsMode &&
+              (curOsPose?.mode === 'perched' ||
+                curOsPose?.mode === 'watching' ||
+                curOsPose?.mode === 'blocking'));
+          const hipFootComp = isSeatedOrAirborne ? 0 : body.hips.pitch;
+
           dampEuler(
             humanoid.getNormalizedBoneNode('leftUpperLeg'),
             -s * body.leftLeg.thighPitch,
@@ -3822,7 +4104,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           );
           dampEuler(
             humanoid.getNormalizedBoneNode('leftFoot'),
-            s * (body.leftLeg.thighPitch - body.leftLeg.kneeBend + body.leftLeg.footPitch),
+            s * (body.leftLeg.thighPitch - body.leftLeg.kneeBend - hipFootComp + body.leftLeg.footPitch),
             0,
             0,
             boneSpeed * 0.85,
@@ -3847,7 +4129,7 @@ export const VRMCharacterCanvas: React.FC<VRMCharacterCanvasProps> = ({
           );
           dampEuler(
             humanoid.getNormalizedBoneNode('rightFoot'),
-            s * (body.rightLeg.thighPitch - body.rightLeg.kneeBend + body.rightLeg.footPitch),
+            s * (body.rightLeg.thighPitch - body.rightLeg.kneeBend - hipFootComp + body.rightLeg.footPitch),
             0,
             0,
             boneSpeed * 0.85,
