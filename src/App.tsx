@@ -366,7 +366,7 @@ export default function App() {
     }
   });
   const [overlayWalkDir, setOverlayWalkDir] = useState<-1 | 0 | 1>(0);
-  const [overlayPose, setOverlayPose] = useState<'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'shy_hand'>('none');
+  const [overlayPose, setOverlayPose] = useState<'none' | 'sit' | 'stretch' | 'bounce' | 'sleepy' | 'shy_hand' | 'hair_touch' | 'curious_lean' | 'curtsy'>('none');
   const [isOverlayChatOpen, setIsOverlayChatOpen] = useState<boolean>(false);
   const [overlayChatText, setOverlayChatText] = useState<string>('');
   const [overlaySubtitle, setOverlaySubtitle] = useState<string | null>(null);
@@ -1758,6 +1758,15 @@ Address the user as "${currentProfile.userNickname || 'Senpai'}" and remember al
             setOverlayPose('shy_hand');
             setCurrentEmotion('shy');
             showOsCaption('Oh...', 'curious', 0.5, 0.72, 2000);
+          } else if (act === 'hair_touch') {
+            setOverlayPose('hair_touch');
+            setCurrentEmotion('shy');
+          } else if (act === 'curious_lean') {
+            setOverlayPose('curious_lean');
+            setCurrentEmotion('thinking');
+          } else if (act === 'curtsy') {
+            setOverlayPose('curtsy');
+            setCurrentEmotion('shy');
           } else {
             setOverlayPose('none');
             if (act === 'wave') {

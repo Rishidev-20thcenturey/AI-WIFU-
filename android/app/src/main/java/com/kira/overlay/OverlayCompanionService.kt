@@ -137,7 +137,9 @@ class OverlayCompanionService : Service() {
     private var roamPauseTicks = 0
     private var lastWalkDirSent = 0
     private val randomIdleActions = listOf(
-        "shy_hand", "shy_hand", "sit", "sit", "sleepy", "sleepy",
+        "shy_hand", "shy_hand", "hair_touch", "hair_touch",
+        "curious_lean", "curious_lean", "curtsy", "curtsy",
+        "sit", "sit", "sleepy", "sleepy",
         "stretch", "shy", "look"
     )
 
@@ -497,6 +499,9 @@ class OverlayCompanionService : Service() {
             }
             roamPauseTicks = when (action) {
                 "sit", "sleepy" -> Random.nextInt(130, 210) // ~7.8s - 12.6s peaceful sit or dizzy sleepyhead
+                "hair_touch" -> Random.nextInt(155, 215) // ~9.3s - 12.9s slow standing hair touch
+                "curious_lean" -> Random.nextInt(155, 205) // ~9.3s - 12.3s curious lean-in inspect
+                "curtsy" -> Random.nextInt(145, 195) // ~8.7s - 11.7s polite skirt curtsy
                 "shy_hand" -> Random.nextInt(210, 260) // ~12.6s - 15.6s full look-down -> front -> shy -> hand sequence
                 else -> Random.nextInt(90, 145) // ~5.4s - 8.7s calm pause
             }
@@ -746,7 +751,7 @@ class OverlayCompanionService : Service() {
         val wv = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             alpha = 1.0f
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            setLayerType(View.LAYER_TYPE_NONE, null)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             settings.apply {
